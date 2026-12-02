@@ -1,0 +1,46 @@
+// ============================================================================
+// 分拣机器人小脑 · 协议合同层 SCL 镜像（供 review，非下载代码）
+// 镜像对象：桥介数物 MotorCmd.msg / MotorState.msg / MotorCmds / MotorStates
+// 对照 C++ 版：contract/joint_msg.h —— 两边字段必须一一对应，改一处同步另一处
+// 用途：你（PLC 工程师）在本文件里 review 协议骨架，不用读 C++
+// TODO 槽位 = 问模组组清单 v2 的答案，答案回来填空
+// ============================================================================
+
+TYPE "T_MotorCmd" :
+STRUCT
+    mode : USINT;        // TODO(清单#1)：枚举值表——阻尼/位置/速度/力矩各是几号？使能失能怎么表达？
+    pos  : REAL;         // 目标位置 [rad]
+    vel  : REAL;         // 目标速度 [rad/s]
+    tau  : REAL;         // 前馈力矩 [N·m]
+    kp   : REAL;         // 位置增益
+    kd   : REAL;         // 速度/阻尼增益
+    // TODO：msg「其余项」还有什么，逐项补
+END_STRUCT
+END_TYPE
+
+
+TYPE "T_MotorState" :
+STRUCT
+    mode        : USINT; // 同上枚举
+    pos         : REAL;  // 位置 [rad]
+    vel         : REAL;  // 速度 [rad/s]
+    tau         : REAL;  // 扭矩估计 [N·m]
+    temperature : SINT;  // 电机温度 [°C]
+    // TODO(清单#7)：错误码 / 心跳掉线标志 / 固件版本 / 限位，逐项补
+END_STRUCT
+END_TYPE
+
+
+// 数组即总线：下标 = 关节号。
+// 全机暂按 43 DoF（M7 拆法：臂 7×2 + 腰 3 + 脖 2 + 手 12×2）。
+// TODO(清单#6)：下标↔物理关节映射表（哪一路=左肩第几轴），到手后展开成常量注释。
+// TODO(清单#3)：灵巧手在不在同一数组？不在则本镜像单开一套手的。
+
+DATA_BLOCK "DB_JointBus"
+{ S7_Optimized_Access := 'FALSE' }
+STRUCT
+    cmds   : ARRAY[0..42] OF "T_MotorCmd";    // >500Hz 周期下发（Header 由传输层补）
+    states : ARRAY[0..42] OF "T_MotorState";  // >500Hz 周期回读
+END_STRUCT
+BEGIN
+END_DATA_BLOCK

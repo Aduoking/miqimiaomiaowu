@@ -1,0 +1,43 @@
+
+===== 第 1 页 =====
+桥介数物-机器人关节模组ROS2通信模板
+电机状态消息格 >500Hz
+MotorStates.msg
+1 std_msgs /hHeeaad deerr
+2 MotorSt sattaet [e ]s #  所有关节 状态
+MotorState.msg
+1 uin t 8m od e    #  电 机  模
+2 floa tp3o 2s     #  位 置  ( ra d)
+3 floa tv3e 2l     #  速 度  ( rad /s)
+4 floa tt3a 2u     #  扭 矩 估  计(N m)
+5 int 8  t emper a #t 电ur机e温 度(° C)
+6 .. .         #  其 余  项
+电机命令消息格 >500Hz
+MotorCmds.msg
+1 std_msgs /hHeeaad deerr
+2 MotorC cmmdd [s ]   #  所 有 关节 命令
+MotorCmd.msg
+1 uin t 8m od e    #  控 制  模
+2 floa tp3o 2s     #  目 标 位  置(ra d)
+3 floa tv3e 2l     #  目 标 速  度(rad /s)
+4 floa tt3a 2u     #  前 馈 力  矩(N m)
+5 floa tk3p 2     #  位  置 增  益
+6 floa tk3d 2     #  速  度/阻  尼增 益
+7 .. .         #  其 余  项
+IMU状态消息格 >200Hz
+sensor_msgs/msg/Imu.msg
+1 std_msgs /hHeeaad deerr
+2
+3 geometry_msgs o/rQiueantte ar tn ii oo nn #  姿 态 四 元 数
+4 float6 o4r[i9e]ntation_ c o v a r i #a  姿n c 态e 协 方 差 矩阵
+5
+6 geometry_ms gasn/gVuelcatro_rv 3e l o c #i  t速 y 度 (rad /s)
+7 float6 a4n[g9u]lar_veloci t y _ c #o  v速 a r度i协a方nc差 e矩阵
+8
+9 geometry_ms glsi/nVeeacrt_oarc3c e l e# r 线 a性ti加o速 n(度m/ s2)
+10 float6 l4i[n9e]ar_accelerat i o #n  线_ c性o加v速ar度i协an方 c差e矩阵
+桥介数物运控框架
+
+===== 第 2 页 =====
+ros2_control 架
+ros2humble版本

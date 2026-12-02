@@ -1,0 +1,42 @@
+
+===== 第 1 页 =====
+桥介数物-机器人运控上层指令ROS2通信模板
+速度指令
+消息格
+geometry_msgs/msg/Twist.msg
+1 # This expresses velocity in free space br oken into its linear and angular parts.
+2
+3 Vect o lri3ne ar
+4      f l o a tx 6 4 #  x方 向线速 度
+5      f l o a ty 6 4 #  y方 向线速 度
+6      f l o a tz 6 4 #  z方 向线速 =度  0
+7 Vect o arn3gu lar
+8      f l o a tx 6 4 #  x方 向⻆速 =度  0
+9      f l o a ty 6 4 #  y方 向⻆速 =度  0
+10      f l o a tz 6 4 #  z方 向⻆速 度
+话题名称
+码块
+1 /cmd_ vel
+
+
+状态机触发
+消息格
+std_msgs/msg/Float32.msg
+1 floa td3a2t a  #  检测 到dat从 a≤0 .5上 升 到>0.的5上 升沿后,触发状 态机切换
+话题名称
+码块
+1 /bridge_controllers/ d e #f  切a换ul至t阻_尼co模 n式tr)oller
+2 /bridge_controller s / #l  切i换e_至c躺o下nt姿r势ol位l 控e模r式)
+3 /bridge_controllers / s #t  切a换nd至_站c立on姿t势ro位l 控l模er式)
+4 /bridge_controller s / #w  切al换k至_c强o化n学tr习o走l路le模 r/式c,md接_速收v度e指l 令 )
+5 /bridge_controllers / d #a  切n换ce至_强c化on学t习ro跳l 舞l模er式)
+6 /bridge_controller s / #*  其**他*自_c定o义n模t r式o)ller
+
+
+
+===== 第 2 页 =====
+ddls启按按按按按按按按按按按按按按按witae动钮钮钮钮钮钮钮钮钮钮钮钮钮钮钮eaafn_nl111222333557777acckdueo__l_nctcco_toorcnnnootttlrnrrlotooelrlrllolleelerlrrer
+视图
+R躺L站阻行下舞立尼走位蹈位模控+控/cmd_vel
+按按按按按钮钮钮钮钮13572
+默认状态机切换逻辑
