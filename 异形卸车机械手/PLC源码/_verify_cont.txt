@@ -1,6 +1,0 @@
-GVL prmTrajVel=1 stContMode=1 endVelA=1 endVelC=1
-CTRL decl SMC=2 fbMoveCont=1  impl fbMoveCont=1 contBusy=1
-GRP decl endVelA=1 impl moveCont=6 endVelA=1
-FB_AXIS cmdContStep=1 endVelA=2
-PRG cmdContStep=6 tSegStartA=3 prmTrajVel=1 remRatio=1 stContMode=7
-===DONE===

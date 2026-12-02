@@ -1,6 +1,0 @@
-ERR
-Traceback (most recent call last):
-  File "C:\Users\Admin\three-arm-desktop\plc\_mfix11.py", line 27, in <module>
-    gvl.textual_declaration.replace(GVL_NEW); w(u"NOTE: åª REPL FB_HmiLink (ä¿çç¨æ·ä¼ºææ åä¿®æ¹), GVL ä¸å¨")
-NameError: name 'gvl' is not defined
-

@@ -1,4 +1,0 @@
-LIB NODE: 库管理器 depth=0
-(no textual_declaration: 'ExtendedObject[IScriptObject]' object has no attribute 'textual_declaration')
-(no textual_implementation: 'ExtendedObject[IScriptObject]' object has no attribute 'textual_implementation')
-===DONE===

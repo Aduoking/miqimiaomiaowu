@@ -1,5 +1,0 @@
-scriptengine in globals: False
-scriptengine err: name 'scriptengine' is not defined
-app attrs: 
-system attrs: 
-===DONE===

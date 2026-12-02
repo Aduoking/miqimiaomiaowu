@@ -1,6 +1,0 @@
-ERR
-Traceback (most recent call last):
-  File "C:\Users\Admin\three-arm-desktop\plc\_probe_lm.py", line 10, in <module>
-    proj = projects.open(PROJ, None, None, None, True, flags, False)
-StandardError: 所选项目当前正由'HNXH-DELL'上的'Admin'使用.
-

@@ -1,9 +1,0 @@
-GVL_HMI hmiprmMoveMode=1
-PLC_PRG moveModeRefs=1
-PLC_PRG fcCalls=3
-PLC_PRG PTP branch=1
-PLC_PRG line branch=1
-PLC_PRG ztripAssign=1
-PLC_PRG trajbusyAssign=1
-PLC_PRG retractSel=2
-===DONE===
