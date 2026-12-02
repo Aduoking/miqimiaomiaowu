@@ -1,0 +1,143 @@
+/* ==========================================
+   未来感暗色主题 — CSS 变量系统
+   设计方向: 赛博朋克仪表盘 / 太空船控制台
+   ========================================== */
+
+:root {
+  /* -- 背景 -- */
+  --bg-deepest: #0a0e17;
+  --bg-primary: #0d1520;
+  --bg-panel: rgba(15, 23, 42, 0.85);
+  --bg-panel-hover: rgba(20, 30, 52, 0.92);
+  --bg-input: rgba(10, 20, 40, 0.7);
+  --bg-overlay: rgba(0, 0, 0, 0.6);
+
+  /* -- 边框 -- */
+  --border-subtle: rgba(30, 58, 95, 0.4);
+  --border-active: rgba(59, 130, 246, 0.4);
+  --border-focus: rgba(59, 130, 246, 0.7);
+  --border-danger: rgba(239, 68, 68, 0.5);
+
+  /* -- 文字 -- */
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-highlight: #ffffff;
+
+  /* -- 强调色 -- */
+  --accent-blue: #3b82f6;
+  --accent-cyan: #06b6d4;
+  --accent-amber: #f59e0b;
+  --accent-red: #ef4444;
+  --accent-green: #10b981;
+  --accent-purple: #8b5cf6;
+
+  /* -- 光效 -- */
+  --glow-blue: 0 0 10px rgba(59, 130, 246, 0.3);
+  --glow-cyan: 0 0 12px rgba(6, 182, 212, 0.35);
+  --glow-green: 0 0 10px rgba(16, 185, 129, 0.3);
+  --glow-red: 0 0 14px rgba(239, 68, 68, 0.4);
+  --glow-amber: 0 0 8px rgba(245, 158, 11, 0.25);
+
+  /* -- 圆角 -- */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  /* -- 过渡 -- */
+  --transition-fast: 150ms ease-out;
+  --transition-normal: 300ms ease-out;
+
+  /* -- 字体 -- */
+  --font-mono: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+  --font-sans: 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', sans-serif;
+
+  /* -- 间距 -- */
+  --gap-xs: 3px;
+  --gap-sm: 6px;
+  --gap-md: 10px;
+  --gap-lg: 16px;
+}
+
+/* ==========================================
+   全局重置
+   ========================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-deepest);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* 网格背景 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(30, 58, 95, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 58, 95, 0.08) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* 扫描线效果 (极淡) */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 0, 0, 0.015) 2px,
+    rgba(0, 0, 0, 0.015) 4px
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* ==========================================
+   滚动条
+   ========================================== */
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-active);
+}
+
+/* ==========================================
+   选择高亮
+   ========================================== */
+
+::selection {
+  background: rgba(59, 130, 246, 0.3);
+  color: var(--text-highlight);
+}

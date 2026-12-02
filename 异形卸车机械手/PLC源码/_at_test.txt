@@ -1,0 +1,7 @@
+WROTE
+BUILT
+------ 开始构建应用程序 Device.Application -------
+代码典型化...
+完整编译 -- 0 错误, 5 警告
+
+===DONE===

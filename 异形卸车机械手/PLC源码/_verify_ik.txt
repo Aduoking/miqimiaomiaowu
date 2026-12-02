@@ -1,0 +1,4 @@
+FC_InverseKinematics: calls=0  xMinArgs=0  err4=2  declXMin=1
+PLC_PRG: calls=2  xMinArgs=2  err4=0  declXMin=0
+FB_AutoCycle: calls=3  xMinArgs=3  err4=0  declXMin=0
+===DONE===

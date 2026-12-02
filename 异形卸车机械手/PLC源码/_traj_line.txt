@@ -1,0 +1,134 @@
+FUNCTION_BLOCK FB_LineInterp
+// 末端直线插补 (分段逼近) + Z 走廊指令层检查
+//   起点/终点由外部给出 (末端 X/Z/Phi, mm/deg)
+//   按 stepMm 分段, 每段 IK 后发一次关节定位, 等到位再下一段
+//   Z 越界: err=2 停止; 预警带: warn=TRUE
+VAR_INPUT
+    execute   : BOOL;        // 上升沿启动
+    fromX     : LREAL;
+    fromZ     : LREAL;
+    fromPhi   : LREAL;
+    toX       : LREAL;
+    toZ       : LREAL;
+    toPhi     : LREAL;
+    stepMm    : LREAL;       // 分段长度 mm
+    zMin      : LREAL;
+    zMax      : LREAL;
+    zMarg     : LREAL;
+    inPosition: BOOL;
+    moving    : BOOL;
+    stopCmd   : BOOL;
+    PARAM     : RobotParams;
+END_VAR
+VAR_OUTPUT
+    moveAbs   : BOOL;
+    posA      : LREAL;
+    posB      : LREAL;
+    posC      : LREAL;
+    busy      : BOOL;
+    done      : BOOL;
+    err       : INT;         // 0=OK 1=IK不可达 2=Z越界
+    warn      : BOOL;
+END_VAR
+VAR
+    state     : INT;
+    nSeg      : INT;
+    iSeg      : INT;
+    totalLen  : LREAL;
+    segT      : LREAL;
+    tx        : LREAL;
+    tz        : LREAL;
+    tphi      : LREAL;
+    ik        : IKResult;
+    startR    : R_TRIG;
+    pulse     : BOOL;
+    started   : BOOL;
+    waitCnt   : INT;
+END_VAR
+
+moveAbs := FALSE;
+warn := FALSE;
+
+startR(CLK := execute);
+IF startR.Q AND NOT busy AND NOT stopCmd THEN
+    totalLen := SQRT((toX - fromX) * (toX - fromX) + (toZ - fromZ) * (toZ - fromZ));
+    IF totalLen < 0.001 THEN
+        nSeg := 1;
+    ELSE
+        nSeg := REAL_TO_INT(CEIL(totalLen / stepMm));
+    END_IF
+    IF nSeg < 1 THEN
+        nSeg := 1;
+    END_IF
+    iSeg := 0;
+    busy := TRUE;
+    done := FALSE;
+    err := 0;
+    pulse := FALSE;
+    state := 1;
+END_IF
+
+IF stopCmd AND busy THEN
+    busy := FALSE;
+    err := 3;
+    state := 0;
+    RETURN;
+END_IF
+
+CASE state OF
+0:
+    ;
+1:
+    IF iSeg >= nSeg THEN
+        busy := FALSE;
+        done := TRUE;
+        state := 0;
+    ELSE
+        iSeg := iSeg + 1;
+        segT := INT_TO_REAL(iSeg) / INT_TO_REAL(nSeg);
+        tx := fromX + (toX - fromX) * segT;
+        tz := fromZ + (toZ - fromZ) * segT;
+        tphi := fromPhi + (toPhi - fromPhi) * segT;
+        // Z 走廊 (指令层)
+        IF tz < zMin OR tz > zMax THEN
+            err := 2;
+            busy := FALSE;
+            state := 0;
+            RETURN;
+        END_IF
+        IF (tz < zMin + zMarg) OR (tz > zMax - zMarg) THEN
+            warn := TRUE;
+        END_IF
+        ik := FC_InverseKinematics(
+            PARAM     := PARAM,
+            targetX   := tx,
+            targetZ   := tz,
+            targetPhi := tphi);
+        IF NOT ik.valid THEN
+            err := 1;
+            busy := FALSE;
+            state := 0;
+            RETURN;
+        END_IF
+        posA := ik.angles.theta1 + GVL_Robot.homeOffset_J1;
+        posB := ik.angles.theta2 + GVL_Robot.homeOffset_J2;
+        posC := ik.angles.theta3 + GVL_Robot.homeOffset_J3;
+        pulse := TRUE;
+        started := FALSE;
+        waitCnt := 0;
+        state := 2;
+    END_IF
+2:
+    IF pulse THEN
+        moveAbs := TRUE;
+        pulse := FALSE;
+    ELSE
+        waitCnt := waitCnt + 1;
+        IF moving THEN
+            started := TRUE;
+        END_IF
+        IF (started AND inPosition AND NOT moving) OR (waitCnt > 300) THEN
+            state := 1;
+        END_IF
+    END_IF
+END_CASE

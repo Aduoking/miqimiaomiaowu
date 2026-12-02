@@ -1,0 +1,63 @@
+Project Settings
+Device
+  Plc Logic
+    Application
+      库管理器
+      PLC_PRG
+      Task Configuration
+        MainTask
+        HSIOTask
+        EtherCAT_Master_Leadshine_A
+      微分监视器
+       01_运动学计算_FC
+        FC_InverseKinematics
+        FC_ForwardKinematics
+        FC_ATAN2
+      02_轴控
+        FB_AxisControl
+        FB_MirrorCouple
+        FB_AxisGroup
+        FB_DriveHomedRead
+      03工艺状态机
+        FB_AutoCycle
+        FB_VisionComm
+      DUT
+        运动学
+        轴
+        工艺
+        通用
+      GVL
+        GVL_Robot
+        GVL_AXis
+        GVL_Vision
+      FB_AXIS
+      04_xxxxTOxxxx
+        FC_WordsToReal
+        FC_RealToWords
+      GVL_HMI
+      FB_HmiLink
+      GVL_Agv
+      FB_AgvComm
+  SoftMotion General Axis Pool
+  Device Diagnose
+  Network Configuration
+    LocalBus Config
+  Resource Usage
+  High_Speed_IO_Module
+  LocalBus_Master_Module
+  EtherCAT_A
+    L7NS_A_R
+      Axis_A_R
+    L7NS_A_L
+      Axis_A_L
+    L7NS_B_L
+      Axis_B_L
+    L7NS_B_R
+      Axis_B_R
+    L7NS_C_L
+      Axis_C_L
+    L7NS_C_R
+      Axis_C_R
+Project Information
+__VisualizationStyle
+DONE

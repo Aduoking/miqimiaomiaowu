@@ -1,0 +1,89 @@
+FB_AXIS candidates: 2
+
+===== FB_AXIS candidate #0 =====
+type: ScriptObject
+(no textual_declaration: 'ExtendedObject[IScriptObject]' object has no attribute 'textual_declaration')
+(no textual_implementation: 'ExtendedObject[IScriptObject]' object has no attribute 'textual_implementation')
+
+===== FB_AXIS candidate #1 =====
+type: ScriptObject
+--- textual_declaration ---
+PROGRAM FB_AXIS
+// 顶层编排
+//   状态机三态:
+//     INIT   : 上电默认, 等使能+标定+耦合后转 MANUAL
+//     MANUAL : HMI/3D 直接给 JOG/定位命令 (透传 GVL_Robot.cmd* 到 fbAxes)
+//     AUTO   : fbAutoCycle 接管运动命令 (定位脉冲/吸盘/进给/AGV)
+//   一行调用 fbAxes: 不论模式都调, 命令源由 CASE 切换
+
+VAR
+   fbAxes     : FB_AxisGroup;
+//   fbAuto     : FB_AutoCycle;
+ //   fbVision   : FB_VisionComm;     // 视觉交互 (Mech-Mind Modbus TCP)
+    fbInitTrig : R_TRIG;        // INIT→MANUAL 触发条件
+	Axis_C_I: AXIS_REF_SM3;
+END_VAR
+
+--- textual_implementation ---
+  fbAxes(
+    axisAL := Axis_A_L,  axisAR := Axis_A_R,
+    axisBL := L7NS_B_L_1,  axisBR := L7NS_B_R_1,
+    axisCL := L7NS_C_L_1,  axisCR := L7NS_C_R_1,
+    enableL      := GVL_Robot.cmdEnableL,
+    enableR      := GVL_Robot.cmdEnableR,
+    moveAbs      := GVL_Robot.cmdMoveAbs,
+    jogFwd       := GVL_Robot.cmdJogFwd,
+    jogRev       := GVL_Robot.cmdJogRev,
+	jogAxisSel   := GVL_Robot.cmdJogAxisSel,
+    setHomeCmd   := GVL_Robot.cmdSetHome,
+    homeAxisSel  :=GVL_Robot.cmdJogAxisSel,// GVL_Robot.cmdHomeAxisSel,
+    stopCmd      := GVL_Robot.cmdStop,
+    resetCmd     := GVL_Robot.cmdReset,
+    coupleCmd    := GVL_Robot.cmdCouple,
+    decoupleCmd  := GVL_Robot.cmdDecouple,
+    feedOn       := GVL_Robot.cmdFeed,
+    feedVelA     := GVL_Robot.feedVelA,
+    feedVelB     := GVL_Robot.feedVelB,
+    feedVelC     := GVL_Robot.feedVelC,
+    feedFwd      := GVL_Robot.feedFwd,
+    posA := GVL_Robot.tgtPosA,
+    posB := GVL_Robot.tgtPosB,
+    posC := GVL_Robot.tgtPosC,
+	coupleCmdA:= GVL_Robot.cmdCoupleA, 
+	coupleCmdB:= GVL_Robot.cmdCoupleb, 
+	coupleCmdC:= GVL_Robot.cmdCouplec, 
+	decoupleCmdA:=GVL_Robot.cmdDecoupleA , 
+	decoupleCmdB:=GVL_Robot.cmdDecoupleb , 
+	decoupleCmdC:= GVL_Robot.cmdDecouplec, 
+    velocity     := GVL_Robot.prmVelocity,
+    acceleration := GVL_Robot.prmAccel,
+    deceleration := GVL_Robot.prmDecel,
+    jogSpeed     := GVL_Robot.prmJogSpeed,
+    jogAcc       := GVL_Robot.prmJogAcc,
+    jogDec       := GVL_Robot.prmJogDec,
+    coupleAccel  := GVL_Robot.prmCoupleAccel,
+    coupleDecel  := GVL_Robot.prmCoupleDecel,
+	CoupledA=>GVL_Robot.stCoupledA,
+    CoupledB=>GVL_Robot.stCoupledB,
+    CoupledC=>GVL_Robot.stCoupledC,
+	axisMoving=> GVL_Robot.axisMoving
+);
+
+
+// ────────── 状态回写 ──────────
+GVL_Robot.stEnabledL   := fbAxes.enabledL;
+GVL_Robot.stEnabledR   := fbAxes.enabledR;
+GVL_Robot.stMoving     := fbAxes.moving;
+GVL_Robot.stFeeding    := fbAxes.feeding;
+GVL_Robot.stInPosition := fbAxes.inPosition;
+GVL_Robot.stJogging    := fbAxes.jogging;
+GVL_Robot.stHomed      := fbAxes.homed;
+GVL_Robot.stActualA    := fbAxes.actualPosA;
+GVL_Robot.stActualB    := fbAxes.actualPosB;
+GVL_Robot.stActualC    := fbAxes.actualPosC;
+GVL_Robot.stCoupled    := fbAxes.coupled;
+GVL_Robot.stError      := fbAxes.error;
+GVL_Robot.stErrorAxis  := fbAxes.errorAxis;
+GVL_Robot.axDiag       := fbAxes.diag;    // 轴诊断镜像
+
+===DONE===

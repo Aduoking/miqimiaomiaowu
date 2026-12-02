@@ -1,0 +1,333 @@
+/* ==========================================
+   基础组件样式 — 玻璃态面板 / 按钮 / 输入框
+   ========================================== */
+
+/* -- 玻璃态面板 -- */
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--gap-md);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.panel:hover {
+  border-color: var(--border-active);
+}
+
+.panel-header {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  padding-bottom: var(--gap-sm);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: var(--gap-sm);
+  text-shadow: var(--glow-cyan);
+}
+
+.panel-section {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+}
+
+/* -- 按钮 -- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 14px;
+  border: 1px solid var(--border-active);
+  border-radius: var(--radius-sm);
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--accent-blue);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: rgba(59, 130, 246, 0.25);
+  box-shadow: var(--glow-blue);
+  border-color: var(--border-focus);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: var(--accent-blue);
+  color: #fff;
+  border-color: var(--accent-blue);
+}
+
+.btn-primary:hover {
+  background: #4d8ff7;
+  box-shadow: var(--glow-blue);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.2);
+  color: var(--accent-red);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.btn-danger:hover {
+  background: rgba(239, 68, 68, 0.35);
+  box-shadow: var(--glow-red);
+}
+
+.btn-success {
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--accent-green);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.btn-success:hover {
+  background: rgba(16, 185, 129, 0.3);
+  box-shadow: var(--glow-green);
+}
+
+.btn-sm {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.btn-lg {
+  padding: 8px 20px;
+  font-size: 14px;
+}
+
+.btn-icon {
+  padding: 4px 8px;
+  min-width: 28px;
+}
+
+/* -- 输入框 -- */
+.input {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  transition: border-color var(--transition-fast);
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--border-focus);
+  box-shadow: var(--glow-blue);
+}
+
+.input-sm {
+  width: 64px;
+  padding: 2px 6px;
+  font-size: 11px;
+  text-align: right;
+}
+
+/* -- 滑块 (自定义) -- */
+.slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slider-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.slider-value {
+  font-family: var(--font-mono);
+  color: var(--accent-cyan);
+  min-width: 50px;
+  text-align: right;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  background: linear-gradient(90deg, var(--bg-input), var(--accent-blue));
+  border-radius: 2px;
+  outline: none;
+  margin: 4px 0;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  border: 2px solid var(--bg-deepest);
+  cursor: pointer;
+  box-shadow: var(--glow-cyan);
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  background: #22d3ee;
+  box-shadow: 0 0 16px rgba(6, 182, 212, 0.5);
+}
+
+/* -- 模式切换标签 -- */
+.mode-tabs {
+  display: flex;
+  gap: 2px;
+  background: var(--bg-input);
+  border-radius: var(--radius-md);
+  padding: 2px;
+}
+
+.mode-tab {
+  flex: 1;
+  padding: 5px 2px;
+  text-align: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: all var(--transition-fast);
+  border: 1px solid transparent;
+}
+
+.mode-tab:hover {
+  color: var(--text-primary);
+}
+
+.mode-tab.active {
+  background: rgba(59, 130, 246, 0.25);
+  color: var(--accent-cyan);
+  border-color: var(--border-active);
+  box-shadow: var(--glow-blue);
+}
+
+/* -- 数据行 -- */
+.data-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 0;
+  font-size: 12px;
+}
+
+.data-label {
+  color: var(--text-secondary);
+}
+
+.data-value {
+  font-family: var(--font-mono);
+  color: var(--accent-cyan);
+  transition: color var(--transition-fast);
+}
+
+.data-value.danger {
+  color: var(--accent-red);
+  text-shadow: var(--glow-red);
+}
+
+.data-value.success {
+  color: var(--accent-green);
+}
+
+.data-value.warn {
+  color: var(--accent-amber);
+}
+
+/* -- 状态指示灯 -- */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.status-dot.online {
+  background: var(--accent-green);
+  box-shadow: var(--glow-green);
+}
+
+.status-dot.offline {
+  background: var(--text-muted);
+}
+
+.status-dot.error {
+  background: var(--accent-red);
+  box-shadow: var(--glow-red);
+  animation: dot-pulse 1s infinite alternate;
+}
+
+@keyframes dot-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+/* -- 碰撞闪烁动画 -- */
+@keyframes collision-flash {
+  from { border-color: var(--border-danger); }
+  to { border-color: transparent; }
+}
+
+.collision-active {
+  animation: collision-flash 0.4s infinite alternate;
+}
+
+/* -- 表格 -- */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.data-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.data-table td {
+  padding: 2px 4px;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.data-table tr:hover td {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.data-table tr.selected td {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--accent-cyan);
+}
+
+/* -- 控制台 -- */
+.console {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-y: auto;
+  max-height: 120px;
+}
+
+.console .info { color: var(--accent-cyan); }
+.console .warn { color: var(--accent-amber); }
+.console .error { color: var(--accent-red); }

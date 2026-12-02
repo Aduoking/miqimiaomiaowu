@@ -1,0 +1,69 @@
+对象偏移	语言槽	文本
+0x2CBDB25	0	请确认操作
+0x2CBDB4F	1	The system is being prohibited from writing device registers!
+0x2CBDBA7	1	The system is now allowed to write device registers.
+0x2CBDBF6	0	是
+0x2CBDC14	0	否
+0x2CC014B	4	Min.
+0x2CC016A	4	Max.
+0x2CC04FF	4	Max.
+0x2CC051E	4	Min.
+0x2CC0882	4	Min.
+0x2CC08A1	4	Max.
+0x2CC0C05	4	Max.
+0x2CC0C24	4	Min.
+0x2CC1396	1	Min.
+0x2CC13B5	1	Max.
+0x2CC164E	1	Max.
+0x2CC166D	1	Min.
+0x2CC58E3	2	Login by Index
+0x2CC590C	1	Password
+0x2CC5A1B	1	Name
+0x2CC5A73	2	Add a new account
+0x2CC5A9F	1	Password
+0x2CC5AC2	1	Privilege
+0x2CC5AE6	1	A
+0x2CC5B02	1	B
+0x2CC5B1E	1	C
+0x2CC5B3A	1	D
+0x2CC5B56	1	E
+0x2CC5B72	1	F
+0x2CC5B8E	1	G
+0x2CC5BAA	1	H
+0x2CC5BC6	1	I
+0x2CC5BE2	1	J
+0x2CC5BFE	1	K
+0x2CC5C1A	1	L
+0x2CC5CAC	2	Delete an existing account
+0x2CC5D7E	1	Privilege
+0x2CC5DA2	1	A
+0x2CC5DBE	1	B
+0x2CC5DDA	1	C
+0x2CC5DF6	1	D
+0x2CC5E12	1	E
+0x2CC5E2E	1	F
+0x2CC5E4A	1	G
+0x2CC5E66	1	H
+0x2CC5E82	1	I
+0x2CC5E9E	1	J
+0x2CC5EBA	1	K
+0x2CC5ED6	1	L
+0x2CC5F5A	2	Set privilege for an existing account
+0x2CC6008	2	Set password for an existing account
+0x2CC60AF	1	Password
+0x2CC60D2	1	Error code
+0x2CC60F7	1	Status
+0x2CC6118	1	Session ID
+0x2CC613D	1	Password
+0x2CC620F	1	Hardware Key
+0x2CC62E5	1	Domain
+0x2CC6342	1	Server
+0x2CC6698	1	Proxy
+0x2CC66B8	1	Type
+0x2CC66F4	1	Login
+0x2CC6714	1	Enable
+0x2CC6735	1	Enable
+0x2CC67D0	1	Disable
+0x2CC67F2	1	Port
+0x2CC6811	1	Disable
+0x2CC6833	1	Proxy Setting

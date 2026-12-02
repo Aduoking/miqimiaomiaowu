@@ -1,0 +1,6 @@
+ERR
+Traceback (most recent call last):
+  File "C:\Users\Admin\three-arm-desktop\plc\_mfix7.py", line 30, in <module>
+    scriptengine.create_pou(u"FB_TestM", u"""FUNCTION_BLOCK FB_TestM\r
+NameError: name 'scriptengine' is not defined
+

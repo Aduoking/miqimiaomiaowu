@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:;">
+<title>三臂机械手卸车系统</title>
+<style>
+/* ===== 应用布局 ===== */
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* 标题栏 */
+#title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 12px;
+  background: rgba(10, 14, 23, 0.95);
+  border-bottom: 1px solid var(--border-subtle);
+  -webkit-app-region: drag;
+}
+#title-bar .app-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  text-shadow: var(--glow-cyan);
+  letter-spacing: 1px;
+}
+#title-bar .window-controls {
+  display: flex;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+.window-btn {
+  width: 32px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.window-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
+.window-btn.close:hover { background: var(--accent-red); color: #fff; }
+
+/* 主体 */
+#main-content {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* 3D视口 */
+#viewport-container {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+}
+#viewport-3d {
+  width: 100%;
+  height: 100%;
+}
+#viewport-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+.viewport-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: rgba(10,14,23,0.7);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+}
+#camera-presets {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+}
+#collision-banner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  background: rgba(239,68,68,0.15);
+  border: 1px solid var(--border-danger);
+  border-radius: var(--radius-md);
+  padding: 8px 16px;
+  color: var(--accent-red);
+  font-weight: 600;
+  font-size: 13px;
+  display: none;
+  text-shadow: var(--glow-red);
+}
+#collision-banner.visible { display: block; animation: collision-flash 0.4s infinite alternate; }
+
+/* 左面板 */
+#left-panel {
+  width: 280px;
+  min-width: 280px;
+  overflow-y: auto;
+  padding: var(--gap-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  background: rgba(10,14,23,0.6);
+  border-right: 1px solid var(--border-subtle);
+}
+
+/* 右面板 */
+#right-panel {
+  width: 320px;
+  min-width: 320px;
+  overflow-y: auto;
+  padding: var(--gap-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  background: rgba(10,14,23,0.6);
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* 状态栏 */
+#status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 12px;
+  background: rgba(10,14,23,0.9);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-muted);
+  gap: 20px;
+}
+#status-bar span {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+#status-bar .status-left,
+#status-bar .status-right {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+.status-val { color: var(--accent-cyan); }
+.status-ok { color: var(--accent-green); }
+.status-err { color: var(--accent-red); }
+
+/* 可折叠面板 */
+.collapsible-header {
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.collapsible-header::after {
+  content: '▾';
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform var(--transition-fast);
+}
+.collapsible-header.collapsed::after {
+  transform: rotate(-90deg);
+}
+.collapsible-body {
+  overflow: hidden;
+  transition: max-height var(--transition-normal);
+}
+.collapsible-body.hidden {
+  max-height: 0 !important;
+}
+
+/* Toggle开关 */
+.toggle-switch { position:relative;display:inline-block;width:44px;height:22px; }
+.toggle-switch input { opacity:0;width:0;height:0; }
+.toggle-slider { position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:rgba(255,255,255,0.12);border-radius:22px;transition:0.3s; }
+.toggle-slider::before { content:'';position:absolute;height:16px;width:16px;left:3px;bottom:3px;background:var(--text-secondary);border-radius:50%;transition:0.3s; }
+.toggle-switch input:checked + .toggle-slider { background:var(--accent-amber); }
+.toggle-switch input:checked + .toggle-slider::before { background:#fff;transform:translateX(22px); }
+
+/* 布局编辑器滑块行 */
+.layout-slider-row { display:flex;align-items:center;gap:4px;margin-bottom:2px; }
+.layout-slider-row input[type=range] { flex:1;height:4px;accent-color:var(--accent-amber); }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <!-- 标题栏 -->
+  <div id="title-bar">
+    <span class="app-title">⬡ 三臂机械手卸车系统 v1.0</span>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span id="conn-status">
+        <span class="status-dot online"></span>仿真模式
+      </span>
+      <div class="window-controls">
+        <button class="window-btn" id="btn-minimize" title="最小化">─</button>
+        <button class="window-btn" id="btn-maximize" title="最大化">□</button>
+        <button class="window-btn close" id="btn-close" title="关闭">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主体 -->
+  <div id="main-content">
+    <!-- 左面板 -->
+    <div id="left-panel">
+      <!-- 系统控制区 -->
+      <div class="panel" id="system-control-panel">
+        <div class="panel-header">系统控制</div>
+        <div id="system-control-content"></div>
+      </div>
+
+      <!-- 模式选择 -->
+      <div class="panel">
+        <div class="panel-header">操作模式</div>
+        <div class="mode-tabs" id="mode-selector"></div>
+      </div>
+
+      <!-- 关节滑块 -->
+      <div class="panel" id="joint-sliders-panel">
+        <div class="panel-header">关节控制</div>
+        <div id="joint-sliders-content"></div>
+      </div>
+
+      <!-- 模块可见性 -->
+      <div class="panel" id="module-vis-panel">
+        <div class="panel-header collapsible-header" id="module-vis-toggle">模块可见性</div>
+        <div class="collapsible-body" id="module-vis-body"></div>
+      </div>
+
+      <!-- 车厢规格 -->
+      <div class="panel" id="truck-size-panel">
+        <div class="panel-header">车厢规格</div>
+        <div id="truck-size-content"></div>
+      </div>
+
+      <!-- AGV 规格 -->
+      <div class="panel" id="agv-size-panel">
+        <div class="panel-header">AGV 规格</div>
+        <div id="agv-size-content"></div>
+      </div>
+
+      <!-- 龙门架高度 -->
+      <div class="panel" id="gantry-height-panel">
+        <div class="panel-header">龙门架高度</div>
+        <div id="gantry-height-content"></div>
+      </div>
+
+      <!-- 手动操作面板 -->
+      <div class="panel" id="manual-control-panel">
+        <div class="panel-header">手动操作</div>
+        <div id="manual-control-content"></div>
+      </div>
+
+      <!-- 设备位置参数 (调试面板) -->
+      <div class="panel" id="layout-editor-panel">
+        <div class="panel-header">🔧 设备位置参数</div>
+        <div id="layout-editor-content"></div>
+      </div>
+
+      <!-- 参数配置 (可折叠) -->
+      <div class="panel">
+        <div class="panel-header collapsible-header" id="param-toggle">参数配置</div>
+        <div class="collapsible-body" id="param-config-body"></div>
+      </div>
+    </div>
+
+    <!-- 3D视口 -->
+    <div id="viewport-container">
+      <div id="viewport-3d"></div>
+      <div id="viewport-overlay">
+        <span class="viewport-tag" id="camera-label">轨道视角</span>
+        <span class="viewport-tag" id="fps-counter">FPS: --</span>
+      </div>
+      <div id="camera-presets"></div>
+      <div id="collision-banner">⚠ 碰撞警告</div>
+    </div>
+
+    <!-- 右面板 -->
+    <div id="right-panel">
+      <!-- 实时数据 -->
+      <div class="panel" id="data-monitor-panel">
+        <div class="panel-header">实时数据</div>
+        <div id="data-monitor-content"></div>
+      </div>
+
+      <div class="panel" id="zone-view-panel">
+        <div class="panel-header">禁区视图 (XZ)</div>
+        <canvas id="zone-canvas" width="288" height="230" style="width:100%;display:block;border-radius:6px;background:#0d1117;"></canvas>
+        <div id="zone-legend" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:10px;color:var(--text-muted);">
+          <span><i style="display:inline-block;width:8px;height:8px;background:#22c55e;border-radius:2px;margin-right:3px;"></i>可达</span>
+          <span><i style="display:inline-block;width:8px;height:8px;background:#f59e0b;border-radius:2px;margin-right:3px;"></i>限位禁区</span>
+          <span><i style="display:inline-block;width:8px;height:8px;background:#ef4444;border-radius:2px;margin-right:3px;"></i>碰撞禁区</span>
+        </div>
+      </div>
+
+      <!-- 点位编辑 -->
+      <div class="panel">
+        <div class="panel-header">点位序列</div>
+        <div id="waypoint-editor-content"></div>
+      </div>
+
+      <!-- 控制台日志 -->
+      <div class="panel">
+        <div class="panel-header">事件日志</div>
+        <div class="console" id="console-log"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 状态栏 -->
+  <div id="status-bar">
+    <div class="status-left">
+      <span>末端: X=<span class="status-val" id="sb-endx">---</span> Z=<span class="status-val" id="sb-endz">---</span></span>
+      <span>θ₁=<span class="status-val" id="sb-t1">---</span> θ₂=<span class="status-val" id="sb-t2">---</span> θ₃=<span class="status-val" id="sb-t3">---</span></span>
+      <span>AGV X=<span class="status-val" id="sb-agv">---</span></span>
+    </div>
+    <div class="status-right">
+      <span>碰撞: <span class="status-ok" id="sb-collision">安全</span></span>
+      <span>可达: <span class="status-ok" id="sb-reach">---</span></span>
+      <span>FPS: <span class="status-val" id="sb-fps">--</span></span>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./app.ts"></script>
+</body>
+</html>

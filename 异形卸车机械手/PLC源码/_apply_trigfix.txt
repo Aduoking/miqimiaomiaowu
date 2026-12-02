@@ -1,0 +1,53 @@
+REPL 触发=cmdCartMove + 条件 + 锁存目标
+------ 开始构建应用程序 Device.Application -------
+代码典型化...
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从有符号类型 'INT' 到无符号类型'DWORD' 的隐含转换: 可能改变符号
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+完整编译 -- 0 错误, 46 警告
+---- compile_errors=0 ----
+SAVE OK
+===DONE===

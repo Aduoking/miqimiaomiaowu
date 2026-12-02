@@ -1,0 +1,22 @@
+=== PLC_PRG ===
+  L111: tIK := FC_InverseKinematics(
+  L186: zIK := FC_InverseKinematics(
+=== FC_InverseKinematics ===
+  L2: FC_InverseKinematics.valid     := FALSE;
+  L3: FC_InverseKinematics.errorCode := 2;
+  L4: FC_InverseKinematics.wristR    := 0.0;
+  L26: FC_InverseKinematics.errorCode := 1;
+  L27: FC_InverseKinematics.wristR    := rWrist;
+  L32: FC_InverseKinematics.errorCode := 1;
+  L33: FC_InverseKinematics.wristR    := rWrist;
+  L65: FC_InverseKinematics.valid              := TRUE;
+  L66: FC_InverseKinematics.errorCode          := 0;
+  L67: FC_InverseKinematics.angles.theta1      := t1 * GVL_Robot.RAD2DEG;
+  L68: FC_InverseKinematics.angles.theta2      := t2 * GVL_Robot.RAD2DEG;
+  L69: FC_InverseKinematics.angles.theta3      := t3 * GVL_Robot.RAD2DEG;
+  L70: FC_InverseKinematics.wristR             := rWrist;
+=== FB_AutoCycle ===
+  L128: ikFeed0 := FC_InverseKinematics(
+  L133: ikFeed1 := FC_InverseKinematics(
+  L259: GVL_Robot.gIKResult := FC_InverseKinematics(
+===DONE===

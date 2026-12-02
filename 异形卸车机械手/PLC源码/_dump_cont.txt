@@ -1,0 +1,789 @@
+
+===== FB_AxisControl decl =====
+{attribute 'reflect'}
+FUNCTION_BLOCK FB_AxisControl
+// 单轴完整封装 (雷赛 CODESYS SoftMotion)
+// 10 项功能: Power/MoveAbs/ReadPos/Stop/Reset/SetPosition/Jog/ReadAxisError/Velocity进给/状态汇总
+// 单位: 全 deg (GVL/HMI/轴统一), 内部算法需要时再转 rad
+
+VAR_IN_OUT
+    axis : AXIS_REF_SM3;     // 雷赛版本, 非标准 AXIS_REF
+END_VAR
+
+VAR_INPUT
+    // 命令
+    enable     : BOOL;       // 使能
+    moveAbs    : BOOL;       // 绝对定位触发 (上升沿)
+    stopCmd    : BOOL;       // 急停
+    resetCmd   : BOOL;       // 故障复位 (上升沿)
+    setHomeCmd : BOOL;       // 设原点标定 (上升沿)
+    jogFwd     : BOOL;       // JOG 正向 (按住生效)
+    jogRev     : BOOL;       // JOG 反向 (按住生效)
+    // 速度进给 (吸盘贴合用, 电平型: TRUE 持续进给, FALSE 下降沿自动减速停)
+    feedOn     : BOOL;
+    feedVel    : LREAL;      // 进给速度 deg/s (绝对值)
+    feedFwd    : BOOL;       // 方向 TRUE=正 / FALSE=负
+    // 参数 (deg / deg/s / deg/s²)
+    targetPos   : LREAL;
+    velocity    : LREAL;
+    acceleration: LREAL;
+    deceleration: LREAL;
+    jogSpeed    : LREAL;
+    jogAcc      : LREAL;
+    jogDec      : LREAL;
+    movingThr   : LREAL := 0.5;  // 实测运动判定阈值 deg/s (|实际速度|>此值=运动中)
+    // 连续定位 (SMC_MoveContinuousAbsolute)
+    moveCont   : BOOL;                 // 上升沿: 连续定位到 targetPos, 保持 endVel
+    endVel     : LREAL;                // 段末速度 deg/s (绝对值)
+    endVelDir  : MC_DIRECTION := MC_DIRECTION.current;
+    adaptEndVel: BOOL := TRUE;
+END_VAR
+
+VAR_OUTPUT
+    enabled    : BOOL;       // 使能完成 = fbPower.Status
+    jogging    : BOOL;       // JOG 进行中 = fbJog.Busy
+    moving     : BOOL;       // 定位进行中 = fbMoveAbs.Busy
+    feeding    : BOOL;       // 速度进给中 = fbVel.Busy
+    inPosition : BOOL;       // 定位完成 = fbMoveAbs.Done
+    cmdPos     : LREAL;      // 命令位置 = targetPos (回显)
+    homed      : BOOL;       // 已标定 (一次性置位, RETAIN 由调用方管)
+    actualPos  : LREAL;      // 实际位置 deg
+    error      : BOOL;       // 任一执行类 FB 故障
+    errorID    : UDINT;      // fbMoveAbs.ErrorID
+	axisErrorID: DWORD;  // 雷赛自定义轴故障码
+    actVel     : LREAL;      // 实际速度 deg/s (带符号, 实测)
+    movingAct  : BOOL;       // 实测运动中 (|actVel|>movingThr), 不依赖运动命令 FB
+    contBusy    : BOOL;
+    contReached : BOOL;
+    	
+END_VAR
+
+VAR
+    moveTrig   : R_TRIG;
+    resetTrig  : R_TRIG;
+    setHomeTrig: R_TRIG;
+	fbReadStatus  : MC_ReadStatus;     
+    fbReset       : MC_Reset;
+    fbStop        : MC_Stop;
+    fbPower       : MC_Power;
+    fbJog         : MC_Jog;
+    fbMoveAbs     : MC_MoveAbsolute;
+    fbHome        : MC_Home;       // 设原点 (2026-10-21 由 MC_SetPosition 改)
+    fbReadPos     : MC_ReadActualPosition;
+    fbReadAxisErr : MC_ReadAxisError;
+    fbVel         : MC_MoveVelocity;   // 速度进给 (吸盘贴合)
+    feedFwd1      : MC_DIRECTION;      // Direction 枚举转换 (1=正 / -1=负)
+    fbVelRd       : MC_ReadActualVelocity;  // 实际速度读取 (真实运动反馈)
+	ETC_CO_SdoReadDWord0:ETCStack.ETC_CO_SdoReadDWord;
+    fbMoveCont : SMC_MoveContinuousAbsolute;
+    contTrig   : R_TRIG;
+	
+END_VAR
+
+
+===== FB_AxisControl impl =====
+// 1) 上升沿检测
+moveTrig(CLK := moveAbs);
+resetTrig(CLK := resetCmd);
+setHomeTrig(CLK := setHomeCmd);
+
+// 2) 故障复位 (最高优先级)
+fbReset(
+    Axis    := axis,
+    Execute := resetTrig.Q
+);
+IF fbReset.Busy THEN
+    error := FALSE;
+END_IF
+
+// 3) 急停
+fbStop(
+    Axis        := axis,
+    Execute     := stopCmd,
+    Deceleration := deceleration
+);
+
+// 4) 使能
+fbPower(
+	 Axis   := axis,
+    Enable :=  NOT stopCmd AND NOT error,
+	bRegulatorOn:= enable AND NOT stopCmd AND NOT error , 
+	bDriveStart:= enable AND NOT stopCmd AND NOT error , 
+	Status=> , 
+	bRegulatorRealState=> , 
+	bDriveStartRealState=> , 
+	Busy=> , 
+	Error=> , 
+	ErrorID=> );
+   
+enabled := fbPower.Status;
+
+// 5) JOG ─ 按住 JogForward/JogBackward 直接动, 松开自动减速停
+//    两个都 TRUE 时 FB 内部互斥不动 (文档原话)
+//    不需要 Execute, 不需要 Mode, 不需要自己写互锁
+// ⚠ 条件加 enable 原始信号: SM3 中运动状态下 MC_Power.Enable=FALSE 不会打断
+//   运动 (等停稳才断), 等待期 fbPower.Status 仍为 TRUE; 必须用 enable 门控
+//   才能实现"断使能 → 撤运动命令 → 减速停 → 断使能"
+fbJog(
+    Axis         := axis,
+    JogForward   := jogFwd AND enable AND fbPower.Status AND NOT stopCmd,
+    JogBackward  := jogRev AND enable AND fbPower.Status AND NOT stopCmd,
+    Velocity     := jogSpeed,
+    Acceleration := jogAcc,
+    Deceleration := jogDec
+);
+jogging := fbJog.Busy;       // 用 Busy 不是 InVelocity
+
+// 6) 绝对定位 (JOG / 进给时屏蔽; enable 门控原因同上)
+fbMoveAbs(
+    Axis        := axis,
+    Execute     := moveTrig.Q AND enable AND fbPower.Status
+                   AND NOT jogFwd AND NOT jogRev AND NOT stopCmd
+                   AND NOT feedOn,
+    Position    := targetPos,
+    Velocity    := velocity,
+    Acceleration := acceleration,
+    Deceleration := deceleration
+);
+moving     := fbMoveAbs.Busy;
+inPosition := fbMoveAbs.Done;
+cmdPos     := targetPos;
+// 6b) 连续定位 (直线插补过点; 到点保持 endVel, 下一段接管)
+contTrig(CLK := moveCont);
+fbMoveCont(
+    Axis        := axis,
+    Execute     := contTrig.Q AND enable AND fbPower.Status
+                   AND NOT jogFwd AND NOT jogRev AND NOT stopCmd AND NOT feedOn,
+    Position    := targetPos,
+    Velocity    := velocity,
+    EndVelocity := endVel,
+    EndVelocityDirection := endVelDir,
+    Acceleration := acceleration,
+    Deceleration := deceleration,
+    Jerk         := 0.0,
+    Direction    := MC_DIRECTION.shortest,
+    AdaptEndVelToAvoidOvershoot := adaptEndVel
+);
+contBusy    := fbMoveCont.Busy;
+contReached := fbMoveCont.PositionReached;
+
+
+// 6a) 速度进给 (吸盘贴合, 电平型)
+//     feedOn=TRUE 持续进给; feedOn=FALSE → Execute 下降沿
+//     轴按 Deceleration 自动减速停, 不需要 MC_Stop
+//     ⚠ Direction 是 MC_DIRECTION 枚举 (1=正 / -1=负), 由 feedFwd 转换
+//       (2026-09-10 用户工程实测修正: 此处不是 BOOL)
+IF feedFwd THEN
+    feedFwd1 := 1;
+ELSE
+    feedFwd1 := -1;
+END_IF
+
+fbVel(
+    Axis        := axis,
+    Execute     := feedOn AND enable AND fbPower.Status
+                   AND NOT jogFwd AND NOT jogRev AND NOT stopCmd
+                   AND NOT moveTrig.Q,
+    Velocity    := ABS(feedVel),
+    Acceleration := acceleration,
+    Deceleration := deceleration,
+    Direction   := feedFwd1
+);
+feeding := fbVel.Busy;
+
+// 7) 设原点 (装配标定, 2026-10-21 改用 MC_Home)
+fbHome(
+    Axis     := axis,
+    Execute  := setHomeTrig.Q AND enable AND fbPower.Status AND NOT stopCmd,
+    Position := 0.0                        // 参考点处绝对位置 = 0 (键槽咬合位)
+);
+homed := homed OR fbHome.Done;
+fbReadStatus(
+    Axis   := axis,
+    Enable := TRUE
+);
+
+// 8) 读实际位置
+fbReadPos(
+    Axis   := axis,
+    Enable := TRUE
+);
+actualPos := fbReadPos.Position;
+
+// 8a) 读实际速度 — 真实运动反馈
+//     耦合中的 R 从轴没有任何运动命令, 运动 FB 的 Busy 恒 FALSE, 只能实测;
+//     实测同时覆盖 JOG/定位/进给/镜像跟随
+fbVelRd(
+    Axis   := axis,
+    Enable := TRUE
+);
+actVel    := fbVelRd.Velocity;   // 若字段名编译报错, F12 查雷赛实际名
+movingAct := ABS(actVel) > movingThr;
+
+// 9) 读轴详细故障码
+fbReadAxisErr(
+    Axis   := axis,
+    Enable := TRUE
+);
+axisErrorID := fbReadAxisErr.AxisErrorID;
+
+// ETC_CO_SdoReadDWord0(
+// 	xExecute:= , 
+// 	xAbort:= , 
+// 	usiCom:= , 
+// 	uiDevice:= , 
+// 	usiChannel:= , 
+// 	wIndex:= , 
+// 	bySubindex:= , 
+// 	udiTimeOut:= , 
+// 	xDone=> , 
+// 	xBusy=> , 
+// 	xError=> , 
+// 	eError=> , 
+// 	udiSdoAbort=> , 
+// 	dwData=> , 
+// 	usiDataLength=> );
+
+// 10) 状态汇总
+error := fbPower.Error OR fbMoveAbs.Error OR fbJog.Error OR fbVel.Error
+         OR fbStop.Error OR fbHome.Error;
+errorID := fbMoveAbs.ErrorID;
+
+===== FB_AxisGroup decl =====
+{attribute 'reflect'}
+FUNCTION_BLOCK FB_AxisGroup
+// 六轴统一编排 (3 关节 × L/R 双驱)
+//   L = 主驱, R = 从驱 (通过 FB_MirrorCouple 镜像跟随)
+// 关节: A=大臂 / B=中臂 / C=小臂 (与 Axis_A_L/R 等命名一致)
+// 单位: 全 deg (GVL/HMI/轴统一, 内部算法自管 rad)
+//
+// 设计原则:
+//   - 调用方只对 L 下运动命令 (位置/JOG/标定)
+//   - R 仅使能 + 耦合, 跟随 L 镜像运动
+//   - 故障定位到具体轴 (errorAxis 1..6)
+//   - 一行编排: PLC_PRG 只调 fbAxes(...)
+
+VAR_IN_OUT
+    axisAL : AXIS_REF_SM3;
+    axisAR : AXIS_REF_SM3;
+    axisBL : AXIS_REF_SM3;
+    axisBR : AXIS_REF_SM3;
+    axisCL : AXIS_REF_SM3;
+    axisCR : AXIS_REF_SM3;
+END_VAR
+
+VAR_INPUT
+    // ── 集中命令 ──
+    enableL      : BOOL;       // L 三轴使能
+    enableR      : BOOL;       // R 三轴使能
+    moveAbs      : BOOL;       // 绝对定位触发 (上升沿)
+    jogFwd       : BOOL;       // JOG 正向 (按住, 配合 jogAxisSel 单轴)
+    jogRev       : BOOL;       // JOG 反向 (按住, 配合 jogAxisSel 单轴)
+    jogAxisSel   : INT := 0;   // JOG 轴选择: 0=禁用 1=A_L 2=A_R 3=B_L 4=B_R 5=C_L 6=C_R
+                               //   (与 axDiag 索引一致; R 轴点动仅在解耦状态有效)
+    stopCmd      : BOOL;       // 急停
+    resetCmd     : BOOL;       // 故障复位
+    setHomeCmd   : BOOL;       // 标定设零 (配合 homeAxisSel 逐轴做)
+    homeAxisSel  : INT := 0;   // 设零轴选择: 0=禁用 1=A_L 2=A_R 3=B_L 4=B_R 5=C_L 6=C_R
+                               //   (刚性同轴可先选 L 清零再选 R 清零; R 设零仅解耦状态有效)
+    coupleCmd    : BOOL;       // R 跟 L 镜像耦合 (上升沿, 三组同时)
+    decoupleCmd  : BOOL;       // 解耦 (上升沿, 三组同时)
+    coupleCmdA   : BOOL;       // A 关节单独耦合 (上升沿, 与 coupleCmd 并联)
+    coupleCmdB   : BOOL;       // B 关节单独耦合
+    coupleCmdC   : BOOL;       // C 关节单独耦合
+    decoupleCmdA : BOOL;       // A 关节单独解耦
+    decoupleCmdB : BOOL;       // B 关节单独解耦
+    decoupleCmdC : BOOL;       // C 关节单独解耦
+
+    // ── 速度进给 (吸盘贴合, 仅 L; R 从驱靠齿轮耦合自动跟随) ──
+    feedOn       : BOOL;       // 电平型: TRUE 持续进给, FALSE 自动减速停
+    feedVelA     : LREAL;      // 三关节进给速度 deg/s (差分 IK 换算)
+    feedVelB     : LREAL;
+    feedVelC     : LREAL;
+    feedFwd      : BOOL;       // 方向
+
+    // ── 三关节目标 (deg, L 主驱目标) ──
+    posA : LREAL;
+    posB : LREAL;
+    posC : LREAL;
+
+    // ── 运动参数 (统一) ──
+    velocity     : LREAL;
+    acceleration : LREAL;
+    deceleration : LREAL;
+    jogSpeed     : LREAL;
+    jogAcc       : LREAL;
+    jogDec       : LREAL;
+
+    // ── 镜像耦合参数 ──
+    coupleAccel : LREAL := 1000.0;
+    coupleDecel : LREAL := 1000.0;
+    // 连续定位
+    moveCont   : BOOL;
+    endVelA    : LREAL;
+    endVelB    : LREAL;
+    endVelC    : LREAL;
+    adaptEndVel: BOOL := TRUE;
+END_VAR
+
+VAR_OUTPUT
+    // L 三轴状态
+    enabledL    : BOOL;       // 三个 L 都使能
+    enabledR    : BOOL;       // 三个 R 都使能
+    moving      : BOOL;       // 任一 L 在定位
+    feeding     : BOOL;       // 任一 L 在速度进给
+    inPosition  : BOOL;       // 三个 L 都到位
+    jogging     : BOOL;       // 任一 L 在 JOG
+    homed       : BOOL;       // 三个 L 都 homed
+    actualPosA  : LREAL;
+    actualPosB  : LREAL;
+    actualPosC  : LREAL;
+    // 耦合状态
+    coupled     : BOOL;       // 三组镜像耦合都成立
+    coupledA    : BOOL;       // A 关节已耦合
+    coupledB    : BOOL;       // B 关节已耦合
+    coupledC    : BOOL;       // C 关节已耦合
+	 // 六轴运动中指示 (JOG/定位/速度进给任一为 TRUE)
+    axisMoving  : ARRAY[1..6] OF BOOL;  
+    // 故障汇总
+    error       : BOOL;
+    errorAxis   : INT;        // 0=无 1=AL 2=AR 3=BL 4=BR 5=CL 6=CR
+    // 轴诊断镜像 (调试: PLC_PRG 回写 GVL_Robot.axDiag, 在线一屏看全 6 轴)
+    diag        : ARRAY[1..6] OF ST_AxisDiag;
+END_VAR
+
+VAR
+    fbAL : FB_AxisControl;
+    fbAR : FB_AxisControl;
+    fbBL : FB_AxisControl;
+    fbBR : FB_AxisControl;
+    fbCL : FB_AxisControl;
+    fbCR : FB_AxisControl;
+    fbMirrorA : FB_MirrorCouple;
+    fbMirrorB : FB_MirrorCouple;
+    fbMirrorC : FB_MirrorCouple;
+END_VAR
+
+===== FB_AxisGroup impl =====
+
+// ── 1) L 三轴: 主驱, 完整控制 ──
+fbAL(
+    axis         := axisAL,
+    enable       := enableL,
+    moveAbs      := moveAbs,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 1),   // 仅选中 A_L 时设零
+    jogFwd       := jogFwd AND (jogAxisSel = 1),        // 仅选中 A_L 时 JOG
+    jogRev       := jogRev AND (jogAxisSel = 1),
+    feedOn       := feedOn,
+    feedVel      := feedVelA,
+    feedFwd      := feedFwd,
+    targetPos    := posA,
+    moveCont     := moveCont,
+    endVel       := endVelA,
+    endVelDir    := MC_DIRECTION.current,
+    adaptEndVel  := adaptEndVel,
+    velocity     := velocity,
+    acceleration := acceleration,
+    deceleration := deceleration,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+fbBL(
+    axis         := axisBL,
+    enable       := enableL,
+    moveAbs      := moveAbs,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 3),   // 仅选中 B_L 时设零
+    jogFwd       := jogFwd AND (jogAxisSel = 3),
+    jogRev       := jogRev AND (jogAxisSel = 3),
+    feedOn       := feedOn,
+    feedVel      := feedVelB,
+    feedFwd      := feedFwd,
+    targetPos    := posB,
+    moveCont     := moveCont,
+    endVel       := endVelB,
+    endVelDir    := MC_DIRECTION.current,
+    adaptEndVel  := adaptEndVel,
+    velocity     := velocity,
+    acceleration := acceleration,
+    deceleration := deceleration,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+fbCL(
+    axis         := axisCL,
+    enable       := enableL,
+    moveAbs      := moveAbs,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 5),   // 仅选中 C_L 时设零
+    jogFwd       := jogFwd AND (jogAxisSel = 5),
+    jogRev       := jogRev AND (jogAxisSel = 5),
+    feedOn       := feedOn,
+    feedVel      := feedVelC,
+    feedFwd      := feedFwd,
+    targetPos    := posC,
+    moveCont     := moveCont,
+    endVel       := endVelC,
+    endVelDir    := MC_DIRECTION.current,
+    adaptEndVel  := adaptEndVel,
+    velocity     := velocity,
+    acceleration := acceleration,
+    deceleration := deceleration,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+
+// ── 2) R 三轴: 从驱 ──
+//     耦合状态: 不下运动命令 (R 通过 MC_GearIn 镜像跟随 L)
+//     解耦状态: 支持独立 JOG (jogAxisSel=2/4/6) 和独立设零 (homeAxisSel=2/4/6),
+//               用于双驱两侧分别对键槽、分别清零的标定流程
+//     设零不需要解耦 (MC_Home 只记位置不振轴); 独立 JOG 仍要求解耦
+//     NOT coupledX 用本关节上一周期耦合值, 差一周期无碍
+fbAR(
+    axis         := axisAR,
+    enable       := enableR,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 2),
+    jogFwd       := jogFwd AND (jogAxisSel = 2) AND NOT fbMirrorA.coupled,
+    jogRev       := jogRev AND (jogAxisSel = 2) AND NOT fbMirrorA.coupled,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+fbBR(
+    axis         := axisBR,
+    enable       := enableR,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 4),
+    jogFwd       := jogFwd AND (jogAxisSel = 4) AND NOT fbMirrorB.coupled,
+    jogRev       := jogRev AND (jogAxisSel = 4) AND NOT fbMirrorB.coupled,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+fbCR(
+    axis         := axisCR,
+    enable       := enableR,
+    stopCmd      := stopCmd,
+    resetCmd     := resetCmd,
+    setHomeCmd   := setHomeCmd AND (homeAxisSel = 6),
+    jogFwd       := jogFwd AND (jogAxisSel = 6) AND NOT fbMirrorC.coupled,
+    jogRev       := jogRev AND (jogAxisSel = 6) AND NOT fbMirrorC.coupled,
+    jogSpeed     := jogSpeed,
+    jogAcc       := jogAcc,
+    jogDec       := jogDec
+);
+
+// ── 3) 三组镜像耦合 ──
+fbMirrorA(Master := axisAL, Slave := axisAR,
+          coupleCmd := coupleCmd OR coupleCmdA, decoupleCmd := decoupleCmd OR decoupleCmdA,
+          accel := coupleAccel, decel := coupleDecel);
+fbMirrorB(Master := axisBL, Slave := axisBR,
+          coupleCmd := coupleCmd OR coupleCmdB, decoupleCmd := decoupleCmd OR decoupleCmdB,
+          accel := coupleAccel, decel := coupleDecel);
+fbMirrorC(Master := axisCL, Slave := axisCR,
+          coupleCmd := coupleCmd OR coupleCmdC, decoupleCmd := decoupleCmd OR decoupleCmdC,
+          accel := coupleAccel, decel := coupleDecel);
+
+// ── 4) 状态汇总 ──
+enabledL   := fbAL.enabled AND fbBL.enabled AND fbCL.enabled;
+enabledR   := fbAR.enabled AND fbBR.enabled AND fbCR.enabled;
+moving     := fbAL.moving OR fbBL.moving OR fbCL.moving;
+feeding    := fbAL.feeding OR fbBL.feeding OR fbCL.feeding;
+inPosition := fbAL.inPosition AND fbBL.inPosition AND fbCL.inPosition;
+jogging    := fbAL.jogging OR fbBL.jogging OR fbCL.jogging;
+homed      := fbAL.homed AND fbBL.homed AND fbCL.homed
+             AND fbAR.homed AND fbBR.homed AND fbCR.homed;   // 六轴全清零才算标定完
+actualPosA := fbAL.actualPos;
+actualPosB := fbBL.actualPos;
+actualPosC := fbCL.actualPos;
+coupledA   := fbMirrorA.coupled;
+coupledB   := fbMirrorB.coupled;
+coupledC   := fbMirrorC.coupled;
+coupled    := coupledA AND coupledB AND coupledC;
+
+// ── 4a-0) 六轴运动中指示 (实测: 实际速度 > movingThr) ──
+//     不用运动 FB 的 Busy 推导 (耦合从轴无命令, Busy 恒 FALSE);
+//     实测速度天然覆盖 JOG/定位/速度进给/镜像跟随/任何物理转动
+axisMoving[1] := fbAL.movingAct;
+axisMoving[2] := fbAR.movingAct;
+axisMoving[3] := fbBL.movingAct;
+axisMoving[4] := fbBR.movingAct;
+axisMoving[5] := fbCL.movingAct;
+axisMoving[6] := fbCR.movingAct;
+// ── 4a) 轴诊断镜像填充 (R 轴输出直接读实例, 调用时未赋输入不影响输出) ──
+// 索引: 1=A_L 2=A_R 3=B_L 4=B_R 5=C_L 6=C_R
+diag[1].enabled := fbAL.enabled;       diag[1].moving    := fbAL.moving;
+diag[1].jogging := fbAL.jogging;       diag[1].feeding   := fbAL.feeding;
+diag[1].inPosition := fbAL.inPosition; diag[1].homed     := fbAL.homed;
+diag[1].actualPos := fbAL.actualPos;   diag[1].error     := fbAL.error;
+diag[1].errorID   := fbAL.errorID;     diag[1].axisErrorID := TO_DWORD(fbAL.axisErrorID);
+
+diag[2].enabled := fbAR.enabled;       diag[2].moving    := fbAR.moving;
+diag[2].jogging := fbAR.jogging;       diag[2].feeding   := fbAR.feeding;
+diag[2].inPosition := fbAR.inPosition; diag[2].homed     := fbAR.homed;
+diag[2].actualPos := fbAR.actualPos;   diag[2].error     := fbAR.error;
+diag[2].errorID   := fbAR.errorID;     diag[2].axisErrorID := TO_DWORD(fbAR.axisErrorID);
+
+diag[3].enabled := fbBL.enabled;       diag[3].moving    := fbBL.moving;
+diag[3].jogging := fbBL.jogging;       diag[3].feeding   := fbBL.feeding;
+diag[3].inPosition := fbBL.inPosition; diag[3].homed     := fbBL.homed;
+diag[3].actualPos := fbBL.actualPos;   diag[3].error     := fbBL.error;
+diag[3].errorID   := fbBL.errorID;     diag[3].axisErrorID := TO_DWORD(fbBL.axisErrorID);
+
+diag[4].enabled := fbBR.enabled;       diag[4].moving    := fbBR.moving;
+diag[4].jogging := fbBR.jogging;       diag[4].feeding   := fbBR.feeding;
+diag[4].inPosition := fbBR.inPosition; diag[4].homed     := fbBR.homed;
+diag[4].actualPos := fbBR.actualPos;   diag[4].error     := fbBR.error;
+diag[4].errorID   := fbBR.errorID;     diag[4].axisErrorID := TO_DWORD(fbBR.axisErrorID);
+
+diag[5].enabled := fbCL.enabled;       diag[5].moving    := fbCL.moving;
+diag[5].jogging := fbCL.jogging;       diag[5].feeding   := fbCL.feeding;
+diag[5].inPosition := fbCL.inPosition; diag[5].homed     := fbCL.homed;
+diag[5].actualPos := fbCL.actualPos;   diag[5].error     := fbCL.error;
+diag[5].errorID   := fbCL.errorID;     diag[5].axisErrorID := TO_DWORD(fbCL.axisErrorID);
+
+diag[6].enabled := fbCR.enabled;       diag[6].moving    := fbCR.moving;
+diag[6].jogging := fbCR.jogging;       diag[6].feeding   := fbCR.feeding;
+diag[6].inPosition := fbCR.inPosition; diag[6].homed     := fbCR.homed;
+diag[6].actualPos := fbCR.actualPos;   diag[6].error     := fbCR.error;
+diag[6].errorID   := fbCR.errorID;     diag[6].axisErrorID := TO_DWORD(fbCR.axisErrorID);
+
+// ── 5) 故障定位 (优先 L 后 R, 从 A 到 C) ──
+error := FALSE;
+errorAxis := 0;
+IF fbAL.error THEN
+    error := TRUE; errorAxis := 1;
+ELSIF fbAR.error THEN
+    error := TRUE; errorAxis := 2;
+ELSIF fbBL.error THEN
+    error := TRUE; errorAxis := 3;
+ELSIF fbBR.error THEN
+    error := TRUE; errorAxis := 4;
+ELSIF fbCL.error THEN
+    error := TRUE; errorAxis := 5;
+ELSIF fbCR.error THEN
+    error := TRUE; errorAxis := 6;
+END_IF
+
+===== GVL_Robot decl =====
+ // ============================================================================
+// GVL_Robot — 全局变量清单 (合并版)
+// 现有: 单位常量 + 机械参数 + homeOffset + IK/FK I/O
+// 新增: 运行模式 + 轴引用 + 命令 + 目标 + 参数 + 状态 (PLC_PRG / FB_AxisGroup 用)
+// ============================================================================
+
+VAR_GLOBAL CONSTANT
+    // ─── 单位转换常量 ───
+    DEG2RAD : LREAL := 0.0174532925;   // π/180, 度 → 弧度, FK/IK 入口用
+    RAD2DEG : LREAL := 57.295779513;   // 180/π, 弧度 → 度, FK/IK 出口用
+
+    // ─── AUTO 工艺常量 ───
+    HOME_X      : LREAL := 800.0;      // 待机位 = 机械零位末端坐标
+    HOME_Z      : LREAL := 2250.0;
+    HOME_PHI    : LREAL := -90.0;      // 末端垂直向下
+    APPROACH_H  : LREAL := 200.0;      // 逼近位相对目标 Z 的提升量 (mm)
+
+    // ─── 吸盘工艺常量 (2026-09-10 夹爪改吸盘) ───
+    SCAN_COUNT  : INT   := 8;          // 固定扫描点数量 (数组 0..7)
+    SCAN_PHI    : LREAL := -90.0;      // 扫描/贴合姿态: 吸盘垂直向下
+    RETRACT_X   : LREAL := 80.0;       // 贴近起始 X 退让量 mm (先 Z 后 X)
+    FEED_STEP   : LREAL := 5.0;        // 差分 IK 步长 mm (仅用于算关节速度)
+    FEED_VEL    : LREAL := 20.0;       // 末端贴合进给速度 mm/s
+    FEED_MAX_DIST : LREAL := 150.0;    // 进给最大行程保护 mm (超时退 IDLE)
+    SENS_MIN    : INT   := 2;          // 吸盘贴合传感器最小触发数量
+    SUCTION_TIME  : TIME := T#500MS;   // 开真空吸附延时 (无真空反馈)
+    RELEASE_TIME  : TIME := T#300MS;   // 关真空释放延时
+END_VAR
+
+VAR_GLOBAL
+    // ─── 机械参数 ───
+    gRobotParams : RobotParams := (L1 := 1541.96, L2 := 1418.0,
+                                    L3 := 380.0, H_BASE := 364.0);
+END_VAR
+
+VAR_GLOBAL RETAIN
+    // ─── 机械零位 → 算法零位偏移 (deg) ───
+    // 机械零位姿态: J1 朝天 / J2 朝+X 设备运行方向 / J3 与 J2 共线
+    // 末端坐标: (800, 2250) mm
+    // 装配时实测微调, 断电不能丢
+    homeOffset_J1 : LREAL := -77.21;   // J1 大臂: 机械零位朝天 = 算法 +90°, 故偏移 -90°
+    homeOffset_J2 : LREAL :=  77.21;   // J2 中臂: 机械零位 L2⊥L1 = 算法 -90°, 故偏移 +90°
+    homeOffset_J3 : LREAL :=   0.0;   // J3 小臂: 机械零位与 L2 共线 = 算法 0°, 故偏移 0°
+
+    // ─── 扫描点示教值 (末端坐标 mm, 相对机械手基座) ───
+    // 现场示教写入, 断电保持; 8 个点轮询扫描
+    scanX : ARRAY[0..7] OF LREAL := [8(600.0)];
+    scanZ : ARRAY[0..7] OF LREAL := [8(1800.0)];
+END_VAR
+
+VAR_GLOBAL
+    // ─── 运动学目标/反馈/结果 (FK/IK 用) ───
+    gTargetX       : LREAL;            // 末端目标 X mm ─ HMI/示教写入
+    gTargetZ       : LREAL;            // 末端目标 Z mm ─ HMI/示教写入
+    gTargetPhi     : LREAL := -90.0;   // 末端姿态 deg ─ 默认垂直向下(抓取)
+    gCurrentAngles : JointAngles;      // 三关节当前实际角度 deg (编码器 - homeOffset)
+    gIKResult      : IKResult;         // IK 求解结果
+    gFKResult      : FKResult;         // FK 末端当前位姿 (.endX/.endZ/.endPhi)
+
+    // ─── 笛卡尔手动 (FK 实时显示 + IK 定位, 2026-10-20 接入) ───
+    stEndX      : LREAL;        // 当前末端 X mm (FK 每周期刷新, HMI 显示)
+    stEndZ      : LREAL;        // 当前末端 Z mm
+    stEndPhi    : LREAL;        // 当前末端姿态 deg
+    cmdCartMove : BOOL;         // 笛卡尔定位触发 (上升沿, MANUAL; 目标=gTargetX/Z/Phi)
+    stCartErr   : BOOL;         // 坐标不可达报警 (IK valid=FALSE; 详情看 gIKResult.errorCode)
+
+    // ─── 运行模式 (状态机用) ───
+    eMode          : E_OpMode := E_OpMode.INIT;
+
+    // ─── 轴连接说明 (2026-09-10 定案: 不在此声明轴引用) ───
+    // 设备树组态的 SoftMotion 轴 (Axis_A_L/R, Axis_B_L/R, Axis_C_L/R)
+    // 编译后自动就是 AXIS_REF_SM3 全局变量, 变量名 = 轴名。
+    // PLC_PRG 的 fbAxes(...) 调用直接写轴名, 不经过 GVL 中转。
+    // ⚠ 若声明 axisAL : AXIS_REF_SM3 (无 REFERENCE) 是空壳实例,
+    //   不会连接真实轴, MC_Power 会失败。
+
+    // ─── 命令 (HMI/3D → PLC) ───
+    cmdEnableL     : BOOL;        // L 三轴使能
+    cmdEnableR     : BOOL;        // R 三轴使能
+    cmdMoveAbs     : BOOL;        // 绝对定位 (上升沿)
+    cmdJogFwd      : BOOL;        // JOG 正向 (按住)
+    cmdJogRev      : BOOL;        // JOG 反向 (按住)
+    cmdJogAxisSel  : INT;         // JOG 轴选择: 0=禁用 1=A_L 2=A_R 3=B_L 4=B_R 5=C_L 6=C_R
+                                  //   (R 轴点动仅在解耦状态有效)
+    cmdStop        : BOOL;        // 急停 (持续)
+    cmdReset       : BOOL;        // 故障复位 (上升沿)
+    cmdSetHome     : BOOL;        // 标定设零 (上升沿, 逐轴做)
+    cmdHomeAxisSel : INT;         // 设零轴选择: 0=禁用 1=A_L 2=A_R 3=B_L 4=B_R 5=C_L 6=C_R
+    cmdCouple      : BOOL;        // R 跟 L 镜像耦合 (上升沿, 三组同时)
+    cmdDecouple    : BOOL;        // 解耦 (上升沿, 三组同时)
+    cmdCoupleA     : BOOL;        // A 关节单独耦合 (上升沿)
+    cmdCoupleB     : BOOL;        // B 关节单独耦合
+    cmdCoupleC     : BOOL;        // C 关节单独耦合
+    cmdDecoupleA   : BOOL;        // A 关节单独解耦
+    cmdDecoupleB   : BOOL;        // B 关节单独解耦
+    cmdDecoupleC   : BOOL;        // C 关节单独解耦
+
+    // ─── 三关节目标 (deg, L 主驱) ───
+    tgtPosA        : LREAL;
+    tgtPosB        : LREAL;
+    tgtPosC        : LREAL;
+
+    // ─── 运动参数 (调机值, 是否 RETAIN 见下方设计问题) ───
+    prmVelocity    : LREAL := 50.0;     // deg/s
+    prmAccel       : LREAL := 200.0;    // deg/s²
+    prmDecel       : LREAL := 200.0;
+    prmJogSpeed    : LREAL := 10.0;
+    prmJogAcc      : LREAL := 1000.0;
+    prmJogDec      : LREAL := 1000.0;
+    prmCoupleAccel : LREAL := 1000.0;
+    prmCoupleDecel : LREAL := 1000.0;
+
+    // ─── 状态 (PLC → HMI/3D) ───
+    stEnabledL     : BOOL;
+    stEnabledR     : BOOL;
+    stMoving       : BOOL;
+    stFeeding      : BOOL;       // 轴组速度进给中 (贴合)
+    stInPosition   : BOOL;
+    stJogging      : BOOL;
+    stHomed        : BOOL;
+    stActualA      : LREAL;
+    stActualB      : LREAL;
+    stActualC      : LREAL;
+    stCoupled      : BOOL;
+    stCoupledA     : BOOL;          // A 关节已耦合 (三组中 A 对)
+    stCoupledB     : BOOL;          // B 关节已耦合
+    stCoupledC     : BOOL;          // C 关节已耦合
+    stJogSelDisp   : INT;           // 点动轴显示码: 0未选 1A_L 2A_L+A_R 3A_R 4B_L 5B_L+B_R 6B_R 7C_L 8C_L+C_R 9C_R
+    stError        : BOOL;
+    stErrorAxis    : INT;          // 0=无 / 1=AL / 2=AR / 3=BL / 4=BR / 5=CL / 6=CR
+	 axisMoving  : ARRAY[1..6] OF BOOL;  //动作中
+
+    // ─── 轴诊断镜像 (在线直接监视, 不用展开 FB 实例三层) ───
+    // 1=Axis_A_L 2=Axis_A_R 3=Axis_B_L 4=Axis_B_R 5=Axis_C_L 6=Axis_C_R
+    axDiag : ARRAY[1..6] OF ST_AxisDiag;
+
+    // ─── AUTO 工艺 I/O ───
+    // 放料点 (示教填值, 默认 0 占位)
+    PLACE_X        : LREAL := 0.0;        // 放料点 X mm
+    PLACE_Z        : LREAL := 0.0;        // 放料点 Z mm
+    PLACE_PHI      : LREAL := -90.0;
+
+    // 命令 (HMI/视觉 → PLC)
+    cmdStartAuto   : BOOL;        // 启动 AUTO (上升沿)
+    stCameraReady  : BOOL;        // 相机结果有效 (扫描完成) ← 视觉
+    stCameraHasObj : BOOL;        // 当前扫描点有货 ← 视觉
+    stCameraDetect : BOOL;        // AGV 行进中前方有货 (停车信号) ← 视觉
+    stSensCount    : INT;         // 吸盘贴合传感器触发数量 ← DI 计数
+
+    // 吸盘 + AGV (PLC ↔ DO / fbAgv)
+    cmdVacOn       : BOOL;        // 真空开命令 → DO
+    cmdAGVFwd      : BOOL;        // AGV 前进电平 (AUTO 回写显示; fbAgv 映射为开环 VX 速度, 撤=写0停)
+
+    // 速度进给通道 (FB_AutoCycle → fbAxes, 仅 AUTO 模式有效)
+    cmdFeed        : BOOL;        // 进给命令 (电平型)
+    feedVelA       : LREAL;       // 关节进给速度 deg/s
+    feedVelB       : LREAL;
+    feedVelC       : LREAL;
+    feedFwd        : BOOL;        // 进给方向 TRUE=+X
+
+    // AUTO 子状态
+    stAutoStep     : E_AutoStep;  // 当前步序 (HMI 显示用)
+    stAutoBusy     : BOOL;        // 循环进行中
+    stAutoDone     : BOOL;        // 本工位全清完成 (脉冲)
+    stScanIdx      : INT;         // 当前扫描点索引 0..7 (HMI 显示)
+
+    // ─── 驱动器回零状态 (0x6041 Bit15 直接位绑定, 每周期实时) ───
+    // ⚠ 雷赛 L7NS 位定义非标准 CiA402: Bit15 = 原点已找到 (标准协议是 Bit12,
+    //   但 L7NS 说明书 Bit12-13 = 运行模式相关, 绑 Bit12 是错的)
+    // 绑定: 各从站 EtherCAT I/O映射页 Status word → 展开 Bit15 行 → stDrvHomed[i]
+    // 由 I/O 映射自动刷新, PLC_PRG 无需任何代码 (SDO 方案已废弃)
+    stDrvHomed : ARRAY[1..6] OF BOOL;         // bit15 = 原点已找到 (驱动器侧, 断电保持)
+    // --- 轨迹/保护区 (2026-11-13) ---
+    prmRetractVel : LREAL := 10.0;
+    stRetracting  : BOOL;
+    stTrajBusy    : BOOL;
+    stTrajErr     : INT;
+    stZGuardWarn  : BOOL;
+    stZGuardTrip  : BOOL;
+    // --- 连续插补 (直线模式, SMC 过点) ---
+    stContMode  : BOOL;
+    cmdContStep : BOOL;
+    endVelA     : LREAL;
+    endVelB     : LREAL;
+    endVelC     : LREAL;
+    prmTrajVel  : LREAL := 100.0;   // 末端直线速度 mm/s (GVL 常量)
+    adaptEndVel : BOOL := TRUE;
+    // --- 直线连续插补 (Struckig) ---
+    ipStartCmd : BOOL;
+    ipToX      : LREAL;
+    ipToZ      : LREAL;
+    ipToPhi    : LREAL := -90.0;
+    ipVel      : LREAL := 100.0;
+    ipAcc      : LREAL := 500.0;
+    ipJerk     : LREAL := 5000.0;
+    ipBusy     : BOOL;
+    ipDone     : BOOL;
+    ipErr      : INT;
+    ipWindow   : INT := 5;
+    ipPoseMode : INT := 0;//只修改末端姿态时的运动模式0//自由1//末端固定
+    // --- 关节软限位 (机械角 deg; max<=min 不检查) ---
+    j1LimMin : LREAL := -44.5;
+    j1LimMax : LREAL := 10.5;
+    j2LimMin : LREAL := -26.50;
+    j2LimMax : LREAL := 29.5;
+    j3LimMin : LREAL := -34.5;
+    j3LimMax : LREAL := 60.58;
+    ipLockSign  : INT := 0;   // 0=自动选J2最高 +1/-1=锁定肘上/肘下
+    ipElbowUsed : INT;       // 最近一次IK实际用的解符号
+END_VAR
+===DONE===

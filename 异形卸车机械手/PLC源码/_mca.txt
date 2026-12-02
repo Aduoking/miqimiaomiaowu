@@ -1,0 +1,206 @@
+
+ 
+
+
+ 
+ 
+ 
+ 
+ SMC_MoveContinuousAbsolute (FB) — SM3_Basic V4.10.0.0 
+ 
+ 
+ var DOCUMENTATION_OPTIONS = {
+ URL_ROOT: '../',
+ VERSION: '4.10.0.0',
+ COLLAPSE_INDEX: false,
+ FILE_SUFFIX: '.html',
+ HAS_SOURCE: false
+ };
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ SMC_MoveContinuousAbsolute (FB) ¶ 
+ FUNCTION_BLOCK SMC_MoveContinuousAbsolute 
+ This function block executes an absolute movement with a given end-velocity.
+In contrast to MC_MoveAbsolute , it will not reach the target position with
+zero velocity, but with the specified EndVelocity .
+It is designed for generating via movements. Once the target position has
+been reached, the function block sets the InEndVelocity output and
+keeps this velocity until interrupted by another movement. 
+ 
+ InOut: 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ Scope 
+ Name 
+ Type 
+ Initial 
+ Comment 
+ 
+ 
+ 
+ Inout 
+ Axis 
+ AXIS_REF_SM3 
+   
+ Reference to axis 
+ 
+ Input 
+ Execute 
+ BOOL 
+   
+ Rising edge: Starts the execution of the function block. 
+ 
+ Position 
+ LREAL 
+   
+ Target position (in technical units [u]) 
+ 
+ Velocity 
+ LREAL 
+   
+ Value of maximum velocity (not necessarily reached) [u/s] 
+ 
+ EndVelocity 
+ LREAL 
+   
+ Unsigned value of end velocity [u/s] 
+ 
+ EndVelocityDirection 
+ MC_Direction 
+ current 
+ Determines dthe irection of end velocity.
+Permissible values: positive , negative , current ;
+Not applicable: shortest , fastest 
+ 
+ Acceleration 
+ LREAL 
+   
+ Value of acceleration (increasing energy of the motor)
+[u/s²] 
+ 
+ Deceleration 
+ LREAL 
+   
+ Value of deceleration (decreasing energy of the motor)
+[u/s²] 
+ 
+ Jerk 
+ LREAL 
+   
+ Value of the jerk [u/s³] 
+ 
+ Direction 
+ MC_Direction 
+ shortest 
+ 
+ Direction of movement, only used for modulo axes. 
+ Permissible values: 
+ positive , negative , current , shortest 
+ Not applicable: fastest 
+ 
+ 
+ 
+ AdaptEndVelToAvoidOvershoot 
+ BOOL 
+   
+ In some cases, a given EndVelocity may lead to a position overshoot.
+For example, if the remaining distance is too short to reach the
+end velocity from the current velocity and acceleration, then the
+axis may turn in opposite direction, leading to an overshoot.
+Another case is an end velocity that has opposite direction to the
+distance to be travelled. To arrive at the target position with this
+velocity, the axis will first exceed the position, reverse and
+accelerate to the end velocity, again causing an overshoot. 
+ If the input AdaptEndVelToAvoidOvershoot is TRUE, then the
+effective end velocity will be adapted in order to avoid an overshoot. 
+ These are the two situatons where an overshoot will be avoided: 
+ 
+ 
+ First, if the remaining distance is too short to reach the desired
+EndVelocity. In this case, the effective end velocity is reduced
+(if the current velocity is lower) or increased (if the current
+velocity is higher) to the closest velocity that can be reached
+in the given distance. 
+ Second, if the direction of the end velocity is opposite to the
+direction of the movement. In this case, the effective end velocity
+will be set to zero. Note that the direction of the movement is
+not determined by the current velocity and acceleration, but by
+the sign of the distacne to the target position. 
+ 
+ 
+ Note that the output InEndVelocity is set only after the programmed
+end velocity has been reached. Once the given position has been reached
+the output PositionReached is set and the axis is accelerated or
+decelerated to the given (programmed) EndVelocity. 
+ 
+ 
+ Output 
+ InEndVelocity 
+ BOOL 
+   
+ TRUE : Commanded posiotion has been reached and the programmed
+ EndVelocity has been reached.
+If AdaptEndVelToAvoidOvershoot is FALSE, this output rises to
+TRUE in the same cycle as DistanceTravelled . Otherwise, it
+may rise to TRUE later. 
+ 
+ PositionReached 
+ BOOL 
+   
+ TRUE : Commanded position has been reached.
+Axis runs with commanded velocity``EndVelocity`` (or possibly slower
+if AdaptEndVelToAvoidOvershoot has been set). 
+ 
+ Busy 
+ BOOL 
+   
+ TRUE : Execution of function block has not been finished
+yet. 
+ 
+ CommandAborted 
+ BOOL 
+   
+ TRUE : Command has been aborted by another command. 
+ 
+ Error 
+ BOOL 
+   
+ TRUE : Error has occurred within the function block. 
+ 
+ ErrorID 
+ SMC_ERROR 
+   
+ Error identification 
+ 
+ 
+ 
+ 
+ 
+ 
+
+
+ 
+ 
+
+ 
+ 

@@ -1,0 +1,14 @@
+REPL GVL_HMI v4
+REPL FB_HmiLink decl
+REPL FB_HmiLink impl
+------ 开始构建应用程序 Device.Application -------
+代码典型化...
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+完整编译 -- 0 错误, 5 警告
+-------- suspect=0 --------
+SAVE OK
+===DONE===

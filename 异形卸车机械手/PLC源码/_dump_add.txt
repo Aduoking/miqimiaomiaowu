@@ -1,0 +1,725 @@
+
+===== PLC_PRG (2 cands) =====
+--- cand 0 decl ---
+PROGRAM PLC_PRG
+// 顶层编排
+//   状态机三态:
+//     INIT   : 上电默认, 等使能+标定+耦合后转 MANUAL
+//     MANUAL : HMI/3D 直接给 JOG/定位命令 (透传 GVL_Robot.cmd* 到 fbAxes)
+//     AUTO   : fbAutoCycle 接管运动命令 (定位脉冲/吸盘/进给/AGV)
+//   一行调用 fbAxes: 不论模式都调, 命令源由 CASE 切换
+
+VAR
+    fbAxes     : FB_AxisGroup;
+    fbAuto     : FB_AutoCycle;
+    fbVision   : FB_VisionComm;     // 视觉交互 (Mech-Mind Modbus TCP)
+    fbAgv      : FB_AgvComm;        // AGV 交互 (龙图, 开环速度控制)
+    fbHmi      : FB_HmiLink;        // 威纶通 HMI 数据交换
+    fbInitTrig : R_TRIG;        // INIT→MANUAL 触发条件
+    cartTrig   : R_TRIG;        // 笛卡尔定位触发 (MANUAL 的 IK)
+    agvCmdVx   : LREAL;         // AGV 速度指令 X m/s (按模式合成)
+    agvCmdVy   : LREAL;         // AGV 速度指令 Y m/s
+    // ---- 直线插补状态 (2026-11-13) ----
+    startTraj  : BOOL;
+    tState     : INT;
+    tNSeg      : INT;
+    tISeg      : INT;
+    tLen       : LREAL;
+    tSegT      : LREAL;
+    tFromX     : LREAL;
+    tFromZ     : LREAL;
+    tFromPhi   : LREAL;
+    tTX        : LREAL;
+    tTZ        : LREAL;
+    tTPhi      : LREAL;
+    tIK        : IKResult;
+    tPulse     : BOOL;
+    tStarted   : BOOL;
+    tWaitCnt   : INT;
+    tMoveAbs   : BOOL;
+    tPosA      : LREAL;
+    tPosB      : LREAL;
+    tPosC      : LREAL;
+    tBusy      : BOOL;
+    tDone      : BOOL;
+    tErr       : INT;
+    tWarn      : BOOL;
+    // ---- Z 上下限保护 ----
+    zState     : INT;
+    zIK        : IKResult;
+    zSafeZ     : LREAL;
+    zSafeX     : LREAL;
+    zPulse     : BOOL;
+    zActive    : BOOL;
+    zTrip      : BOOL;
+    zWarn      
+--- cand 0 impl ---
+
+// ────────── 驱动器回零状态: 0x6041 Bit15 (L7NS 原点已找到), 直接位地址读取 ──────────
+// %IX 地址 = 各从站过程映像中 Status word (0x6041) 的 Bit15, 用户从各从站
+// I/O 映射页抄写 (2026-10-21)。雷赛 L7NS: Bit15=原点已找到 (非标准 CiA402)。
+// ⚠ 裸地址由 PDO 组态计算: 增删过程数据通道/调从站顺序后地址会漂移,
+//   需从各从站 I/O映射页重新抄写 (或改用映射表绑定变量, 自动跟随)
+GVL_Robot.stDrvHomed[1] := %IX401.7;
+GVL_Robot.stDrvHomed[2] := %IX423.7;
+// GVL_Robot.stDrvHomed[3] := %IX55.7;
+// GVL_Robot.stDrvHomed[4] := %IX79.7;
+// GVL_Robot.stDrvHomed[5] := %IX107.7;
+// GVL_Robot.stDrvHomed[6] := %IX127.7;
+
+// ────────── HMI 数据交换 (命令/参数/模式切换) ──────────
+fbHmi();
+
+// ────────── 非 AUTO: 强制 AUTO 状态机回 IDLE ──────────
+IF GVL_Robot.eMode <> E_OpMode.AUTO THEN
+    fbAuto(abortCmd := TRUE);
+END_IF
+
+// ────────── 视觉交互 (全模式运行: 心跳监视/AGV检测; 结果仅 AUTO 采用) ──────────
+fbVision(
+    cmdSnap     := fbAuto.snapTrig,            // SCAN_WAIT 到位自动触发
+    projectNo   := GVL_Vision.visProjectNo,
+    expCount    := GVL_Vision.visExpCount,
+    poseType    := GVL_Vision.visPoseType,
+    detectDoBit := GVL_Vision.visDetectDoBit,
+    wordSwap    := GVL_Vision.visWordSwap
+);
+GVL_Robot.stCameraReady  := fbVision.ready;
+GVL_Robot.stCameraHasObj := fbVision.hasObj;
+GVL_Robot.stCameraDetect := fbVision.cameraDetect;
+IF GVL_Robot.eMode = E_OpMode.AUTO THEN
+    // 视觉结果 → AUTO 输入 (MANUAL 模式不写, 保护示教值)
+    GVL_Robot.gTargetX   := fbVision.pickX;
+    GVL_Robot.gTargetZ   := fbVision.pickZ;
+    GVL_Robot.gTargetPhi := fbVision.pickPhi;
+END_IF
+
+// ────────── 命令源切换 (按模式决定 cmdMoveAbs / tgtPos / feed 来源) ──────────
+CASE GVL_Robot.eMode OF
+
+    E_OpMode.INIT:
+        GVL_Robot.cmdMoveAbs := FALSE;
+        GVL_Robot.cmdJogFwd  := FALSE;
+        GVL_Robot.cmdJogRev  := FALSE;
+        GVL_Robot.cmdFeed    := FALSE;
+        GVL_Robot.cmdVacOn   := FALSE;
+        GVL_Robot.cmdAGVFwd  := FALSE;
+
+    E_OpMode.MANUAL:
+        GVL_Robot.cmdFeed   := FALSE;
+        GVL_Robot.cmdAGVFwd := FALSE;
+
+        // ===== 笛卡尔定位 → 触发 Struckig 直线插补 (FB_AXIS 执行) =====
+        cartTrig(CLK := GVL_Robot.cmdCartMove);
+        startTraj := cartTrig.Q AND GVL_Robot.stHomed
+                     AND GVL_Robot.stCoupledA AND GVL_Robot.stCoupledB AND GVL_Robot.stCoupledC;
+        IF startTraj THEN
+            GVL_Robot.ipToX := GVL_Robot.gTargetX;
+            GVL_Robot.ipToZ := GVL_Robot.gTargetZ;
+            GVL_Robot.ipToPhi := GVL_Robot.gTargetPhi;
+            GVL_Robot.ipStartCmd := TRUE;
+        ELSE
+            GVL_Robot.ipStartCmd := FALSE;
+        END_IF
+
+        // ---- 旧的自由PTP / 分段直线逻辑已注释, 由 FB_AXIS Struckig 插补替代 ----
+//         // ===== 运动模式: 0=自由(PTP) 1=直线连续插补 =====
+//         cartTrig(CLK := GVL_Robot.cmdCartMove);
+//         startTraj := cartTrig.Q AND GVL_Robot.stHomed
+//                      AND GVL_Robot.stCoupledA AND GVL_Robot.stCoupledB AND GVL_Robot.stCoupledC;
+//         tMoveAbs := FALSE;
+//         tWarn := FALSE;
+
+//         IF GVL_HMI.hmiprmMoveMode = 0 THEN
+//             // ---- 自由运动 PTP ----
+//             tBusy := FALSE;
+//             tDone := FALSE;
+//             tState := 0;
+//             GVL_Robot.stContMode := FALSE;
+//             GVL_Robot.cmdContStep := FALSE;
+//             IF startTraj THEN
+//                 tIK := FC_InverseKinematics(
+//                     PARAM     := GVL_Robot.gRobotParams,
+//                     targetX   := GVL_Robot.gTargetX,
+//                     targetZ   := GVL_Robot.gTargetZ,
+//                     targetPhi := GVL_Robot.gTargetPhi,
+//                     xMin := GVL_HMI.hmiprmXmin, xMax := GVL_HMI.hmiprmXmax,
+//                     zMin := GVL_HMI.hmiprmZmin, zMax := GVL_HMI.hmiprmZmax, elbowUp := FALSE);
+//                 IF tIK.valid THEN
+//                     tPosA := tIK.angles.theta1 + GVL_Robot.homeOffset_J1;
+//                     tPosB := tIK.angles.theta2 + GVL_Robot.homeOffset_J2;
+//                     tPosC := tIK.angles.theta3 + GVL_Robot.homeOffset_J3;
+//                     tMoveAbs := TRUE;
+//                     tErr := 0;
+//                 ELSE
+//                     tErr := tIK.errorCode;
+//                 END_IF
+//             END_IF
+//         ELSE
+//             // ---- 直线连续插补 (SMC 过点 + 位置反馈节拍) ----
+//             IF startTraj AND NOT tBusy THEN
+//                 tFromX := GVL_Robot.stEndX;
+//                 tFromZ := GVL_Robot.stEndZ;
+//                 tFromPhi := GVL_Robot.stEndPhi;
+//                 tLen := SQRT((GVL_Robot.gTargetX - tFromX) * (GVL_Robot.gTargetX - tFromX)
+//                            + (GVL_Robot.gTargetZ - tFromZ) * (GVL_Robot.gTargetZ - tFromZ));
+//                 IF tLen < 0.001 THEN
+//                     tNSeg := 1;
+//                 ELSE
+//                     tNSeg := REAL_TO_INT(tLen / 60.0);
+//                     IF INT_TO_REAL(tNSeg) * 60.0 < tLen THEN
+//                         tNSeg := tNSeg + 1;
+//                     END_IF
+//                 END_IF
+//                 IF tNSeg < 1 THEN tNSeg := 1; END_IF
+//                 tISeg := 0;
+//                 tBusy := TRUE;
+//                 tDone := FALSE;
+//                 tErr := 0;
+//                 tPrevA := GVL_Robot.stActualA;
+//                 tPrevB := GVL_Robot.stActualB;
+//                 tPrevC := GVL_Robot.stActualC;
+//                 GVL_Robot.stContMode := TRUE;
+//                 tState := 1;
+//             END_IF
+
+//             CASE tState OF
+//             0:
+//                 GVL_Robot.cmdContStep := FALSE;
+//             1:
+//                 IF tISeg >= tNSeg THEN
+//                     tState := 3;
+//                 ELSE
+//                     tISeg := tISeg + 1;
+//                     tSegT := INT_TO_REAL(tISeg) / INT_TO_REAL(tNSeg);
+//                     tTX := tFromX + (GVL_Robot.gTargetX - tFromX) * tSegT;
+//                     tTZ := tFromZ + (GVL_Robot.gTargetZ - tFromZ) * tSegT;
+//                     tTPhi := tFromPhi + (GVL_Robot.gTargetPhi - tFromPhi) * tSegT;
+//                     IF ((GVL_HMI.hmiprmZmax > GVL_HMI.hmiprmZmin)
+//                         AND ((tTZ < GVL_HMI.hmiprmZmin) OR (tTZ > GVL_HMI.hmiprmZmax)))
+//                        OR ((GVL_HMI.hmiprmXmax > GVL_HMI.hmiprmXmin)
+//                         AND ((tTX < GVL_HMI.hmiprmXmin) OR (tTX > GVL_HMI.hmiprmXmax))) THEN
+//                         tErr := 2;
+//                         tBusy := FALSE;
+//                         tState := 0;
+//                         GVL_Robot.stContMode := FALSE;
+//                     ELSE
+//                         IF ((GVL_HMI.hmiprmZmax > GVL_HMI.hmiprmZmin)
+//                             AND ((tTZ < GVL_HMI.hmiprmZmin + GVL_HMI.hmiprmZmarg)
+//                               OR (tTZ > GVL_HMI.hmiprmZmax - GVL_HMI.hmiprmZmarg)))
+//                            OR ((GVL_HMI.hmiprmXmax > GVL_HMI.hmiprmXmin)
+//                             AND ((tTX < GVL_HMI.hmiprmXmin + GVL_HMI.hmiprmZmarg)
+//                               OR (tTX > GVL_HMI.hmiprmXmax - GVL_HMI.hmiprmZmarg))) THEN
+//                             tWarn := TRUE;
+//                         END_IF
+//                         tIK := FC_InverseKinematics(
+//                             PARAM     := GVL_Robot.gRobotParams,
+//                             targetX   := tTX,
+//                             targetZ   := tTZ,
+//                             targetPhi := tTPhi,
+//                             xMin := GVL_HMI.hmiprmXmin, xMax := GVL_HMI.hmiprmXmax,
+//                             zMin := GVL_HMI.hmiprmZmin, zMax := GVL_HMI.hmiprmZmax, elbowUp := FALSE);
+//                         IF NOT tIK.valid THEN
+//                             tErr := tIK.errorCode;
+//                             tBusy := FALSE;
+//                             tState := 0;
+//                             GVL_Robot.stContMode := FALSE;
+//                         ELSE
+//                             tSegStartA := tPrevA;
+//                             tSegStartB := tPrevB;
+//                             tSegStartC := tPrevC;
+//                             tPosA := tIK.angles.theta1 + GVL_Robot.homeOffset_J1;
+//                             tPosB := tIK.angles.theta2 + GVL_Robot.homeOffset_J2;
+//                             tPosC := tIK.angles.theta3 + GVL_Robot.homeOffset_J3;
+//                             IF tISeg < tNSeg THEN
+//                                 tDt := (tLen / INT_TO_REAL(tNSeg)) / GVL_Robot.prmTrajVel;
+//                                 IF tDt < 0.001 THEN tDt := 0.001; END_IF
+//                                 tEndVelA := ABS(tPosA - tSegStartA) / tDt;
+//                                 tEndVelB := ABS(tPosB - tSegStartB) / tDt;
+//                                 tEndVelC := ABS(tPosC - tSegStartC) / tDt;
+//                             ELSE
+//                                 tEndVelA := 0.0;
+//                                 tEndVelB := 0.0;
+//                                 tEndVelC := 0.0;
+//                             END_IF
+//                             GVL_Robot.tgtPosA := tPosA;
+//                             GVL_Robot.tgtPosB := tPosB;
+//                             GVL_Robot.tgtPosC := tPosC;
+//                             GVL_Robot.endVelA := tEndVelA;
+//                             GVL_Robot.endVelB := tEndVelB;
+//                             GVL_Robot.endVelC := tEndVelC;
+//                             GVL_Robot.cmdContStep := TRUE;
+//                             tPrevA := tPosA;
+//                             tPrevB := tPosB;
+//                             tPrevC := tPosC;
+//                             tWaitCnt := 0;
+//                             tState := 2;
+//                         END_IF
+//                     END_IF
+//                 END_IF
+//             2:
+//                 tWaitCnt := tWaitCnt + 1;
+//                 tAmpA := ABS(tPosA - tSegStartA);
+//                 tAmpB := ABS(tPosB - tSegStartB);
+//                 tAmpC := ABS(tPosC - tSegStartC);
+//                 tRemA := ABS(GVL_Robot.stActualA - tPosA);
+//                 tRemB := ABS(GVL_Robot.stActualB - tPosB);
+//                 tRemC := ABS(GVL_Robot.stActualC - tPosC);
+//                 IF ((tAmpA < 1.0) OR (tRemA < 0.2 * tAmpA))
+//                    AND ((tAmpB < 1.0) OR (tRemB < 0.2 * tAmpB))
+//                    AND ((tAmpC < 1.0) OR (tRemC < 0.2 * tAmpC)) THEN
+//                     GVL_Robot.cmdContStep := FALSE;
+//                     tState := 1;
+//                 ELSIF tWaitCnt > 2000 THEN
+//                     tErr := 5;
+//                     tBusy := FALSE;
+//                     tState := 0;
+//                     GVL_Robot.stContMode := FALSE;
+//                 END_IF
+//             3:
+//                 tWaitCnt := tWaitCnt + 1;
+//                 IF (ABS(GVL_Robot.stActualA - tPosA) < 1.0)
+//                    AND (ABS(GVL_Robot.stActualB - tPosB) < 1.0)
+//                    AND (ABS(GVL_Robot.stActualC - tPosC) < 1.0) THEN
+//                     tBusy := FALSE;
+//                     tDone := TRUE;
+//                     tState := 0;
+//                     tErr := 0;
+//                     GVL_Robot.stContMode := FALSE;
+//                     GVL_Robot.cmdContStep := FALSE;
+//                 ELSIF tWaitCnt > 2000 THEN
+//                     tBusy := FALSE;
+//                     tDone := TRUE;
+//                     tState := 0;
+//                     GVL_Robot.stContMode := FALSE;
+//                     GVL_Robot.cmdContStep := FALSE;
+//                 END_IF
+//             END_CASE
+//         END_IF
+
+        // ===== X/Z 工作空间保护 (实际层) =====
+        zMoveAbs := FALSE;
+        zErr := 0;
+        IF GVL_Robot.stHomed
+           AND (GVL_HMI.hmiprmZmax > GVL_HMI.hmiprmZmin)
+           AND (GVL_HMI.hmiprmXmax > GVL_HMI.hmiprmXmin) THEN
+            zWarn := (GVL_Robot.stEndZ > GVL_HMI.hmiprmZmax - GVL_HMI.hmiprmZmarg)
+                  OR (GVL_Robot.stEndZ < GVL_HMI.hmiprmZmin + GVL_HMI.hmiprmZmarg)
+                  OR (GVL_Robot.stEndX > GVL_HMI.hmiprmXmax - GVL_HMI.hmiprmZmarg)
+                  OR (GVL_Robot.stEndX < GVL_HMI.hmiprmXmin + GVL_HMI.hmiprmZmarg);
+            IF (GVL_Robot.stEndZ > GVL_HMI.hmiprmZmax) OR (GVL_Robot.stEndZ < GVL_HMI.hmiprmZmin)
+               OR (GVL_Robot.stEndX > GVL_HMI.hmiprmXmax) OR (GVL_Robot.stEndX < GVL_HMI.hmiprmXmin) THEN
+                zTrip := TRUE;
+            END_IF
+        ELSE
+            zWarn := FALSE;
+            zTrip := FALSE;
+            zActive := FALSE;
+            zState := 0;
+        END_IF
+
+        zResetR(CLK := GVL_Robot.cmdReset);
+        IF zResetR.Q AND NOT zActive THEN
+            zTrip := FALSE;
+        END_IF
+
+        CASE zState OF
+        0:
+            IF zTrip
+               AND (GVL_HMI.hmiprmZmax > GVL_HMI.hmiprmZmin + 2.0 * GVL_HMI.hmiprmZmarg)
+               AND (GVL_HMI.hmiprmXmax > GVL_HMI.hmiprmXmin + 2.0 * GVL_HMI.hmiprmZmarg) THEN
+                zSafeZ := LIMIT(GVL_HMI.hmiprmZmin + GVL_HMI.hmiprmZmarg,
+                                GVL_Robot.stEndZ,
+                                GVL_HMI.hmiprmZmax - GVL_HMI.hmiprmZmarg);
+                zSafeX := LIMIT(GVL_HMI.hmiprmXmin + GVL_HMI.hmiprmZmarg,
+                                GVL_Robot.stEndX,
+                                GVL_HMI.hmiprmXmax - GVL_HMI.hmiprmZmarg);
+                IF (ABS(zSafeZ - GVL_Robot.stEndZ) < 0.5) AND (ABS(zSafeX - GVL_Robot.stEndX) < 0.5) THEN
+                    zTrip := FALSE;
+                ELSE
+                    zIK := FC_InverseKinematics(
+                        PARAM     := GVL_Robot.gRobotParams,
+                        targetX   := zSafeX,
+                        targetZ   := zSafeZ,
+                        targetPhi := GVL_Robot.stEndPhi,
+                        xMin := GVL_HMI.hmiprmXmin, xMax := GVL_HMI.hmiprmXmax,
+                        zMin := GVL_HMI.hmiprmZmin, zMax := GVL_HMI.hmiprmZmax, elbowUp := FALSE);
+                    IF zIK.valid THEN
+                        zPosA := zIK.angles.theta1 + GVL_Robot.homeOffset_J1;
+                        zPosB := zIK.angles.theta2 + GVL_Robot.homeOffset_J2;
+                        zPosC := zIK.angles.theta3 + GVL_Robot.homeOffset_J3;
+                        zPulse := TRUE;
+                        zActive := TRUE;
+                        zState := 1;
+                    ELSE
+                        zErr := 1;
+                    END_IF
+                END_IF
+            END_IF
+        1:
+            zActive := TRUE;
+            IF zPulse THEN
+                zMoveAbs := TRUE;
+                zPulse := FALSE;
+            ELSIF GVL_Robot.stInPosition THEN
+                zActive := FALSE;
+                zState := 0;
+            END_IF
+        END_CASE
+
+        IF GVL_Robot.ipBusy THEN
+            // 插补接管: PLC_PRG 不写 tgtPos (FB_AXIS 写), 不触发普通定位
+            GVL_Robot.cmdMoveAbs   := FALSE;
+            GVL_Robot.stRetracting := FALSE;
+        ELSIF zActive THEN
+            GVL_Robot.cmdMoveAbs   := zMoveAbs;
+            GVL_Robot.tgtPosA      := zPosA;
+            GVL_Robot.tgtPosB      := zPosB;
+            GVL_Robot.tgtPosC      := zPosC;
+            GVL_Robot.stRetracting := TRUE;
+        ELSE
+            GVL_Robot.cmdMoveAbs   := FALSE;
+            GVL_Robot.stRetracting := FALSE;
+        END_IF
+
+        GVL_Robot.stTrajBusy   := GVL_Robot.ipBusy;
+        GVL_Robot.stTrajErr    := GVL_Robot.ipErr;
+        GVL_Robot.stZGuardWarn := zWarn;
+        GVL_Robot.stZGuardTrip := zTrip;
+        GVL_Robot.stCartErr    := (GVL_Robot.ipErr <> 0) OR zTrip;
+
+
+    E_OpMode.AUTO:
+        // fbAutoCycle 接管
+        fbAuto(
+            startCmd     := GVL_Robot.cmdStartAuto,
+            cameraReady  := GVL_Robot.stCameraReady,
+            cameraHasObj := GVL_Robot.stCameraHasObj,
+            cameraDetect := GVL_Robot.stCameraDetect,
+            inPosition   := fbAxes.inPosition,
+            axisError    := fbAxes.error,
+            sensorCount  := GVL_Robot.stSensCount,
+            pickX        := GVL_Robot.gTargetX,
+            pickZ        := GVL_Robot.gTargetZ,
+            pickPhi      := GVL_Robot.gTargetPhi,
+            agvOdo       := fbAgv.odo,      // 总里程 (步距判据, 不依赖地图)
+            agvStill     := fbAgv.still,    // 底盘静止 (SETTLE 判据)
+            abortCmd     := FALSE
+        );
+        // fbAutoCycle 输出 → GVL
+        GVL_Robot.cmdMoveAbs  := fbAuto.pulseMove;
+        GVL_Robot.tgtPosA     := fbAuto.axisCmdA;
+        GVL_Robot.tgtPosB     := fbAuto.axisCmdB;
+        GVL_Robot.tgtPosC     := fbAuto.axisCmdC;
+        GVL_Robot.cmdFeed     := fbAuto.feedOn;
+        GVL_Robot.feedVelA    := fbAuto.feedVelA;
+        GVL_Robot.feedVelB    := fbAuto.feedVelB;
+        GVL_Robot.feedVelC    := fbAuto.feedVelC;
+        GVL_Robot.feedFwd     := fbAuto.feedFwd;
+        GVL_Robot.cmdVacOn    := fbAuto.cmdVacOn;
+        GVL_Robot.cmdAGVFwd   := fbAuto.cmdAGVFwd;
+        GVL_Robot.stAutoStep  := fbAuto.step;
+        GVL_Robot.stAutoBusy  := fbAuto.busy;
+        GVL_Robot.stAutoDone  := fbAuto.done;
+        GVL_Robot.stScanIdx   := fbAuto.scanIdx;
+        // AUTO 模式禁用 JOG
+        GVL_Robot.cmdJogFwd := FALSE;
+        GVL_Robot.cmdJogRev := FALSE;
+
+END_CASE
+
+// ────────── INIT → MANUAL 转移 ──────────
+// homed 双来源任一成立:
+//   A) 轴标定锁存 (fbAxes.homed, 本次上电内有效)
+//   B) 驱动器回零位 (SDO 0x6041 bit12, 断电保持, 上电自动恢复)
+IF GVL_Robot.eMode = E_OpMode.INIT THEN
+    fbInitTrig(CLK := fbAxes.enabledL AND fbAxes.enabledR
+                    AND (fbAxes.homed
+                         OR (GVL_Robot.stDrvHomed[1] AND GVL_Robot.stDrvHomed[2]
+                         AND GVL_Robot.stDrvHomed[3] AND GVL_Robot.stDrvHomed[4]
+                         AND GVL_Robot.stDrvHomed[5] AND GVL_Robot.stDrvHomed[6]))
+                    AND fbAxes.coupled);
+    IF fbInitTrig.Q THEN
+        GVL_Robot.eMode := E_OpMode.MANUAL;
+    END_IF
+END_IF
+
+// ────────── AGV 交互 (开环速度, 遥控摆位+PLC 接管, 不用地图) ──────────
+// 速度源按模式: AUTO = fbAuto.cmdAGVFwd × agvStepVel
+//              MANUAL = HMI 四向按住 × agvJogVel
+//              INIT = 0 (安全零速)
+CASE GVL_Robot.eMode OF
+    E_OpMode.AUTO:
+        IF fbAuto.cmdAGVFwd THEN
+            agvCmdVx := GVL_Agv.agvStepVel;
+        ELSE
+            agvCmdVx := 0.0;
+        END_IF
+        agvCmdVy := 0.0;
+    E_OpMode.MANUAL:
+        IF GVL_Agv.cmdAgvFwd THEN
+            agvCmdVx := GVL_Agv.agvJogVel;
+        ELSIF GVL_Agv.cmdAgvBwd THEN
+            agvCmdVx := -GVL_Agv.agvJogVel;
+        ELSE
+            agvCmdVx := 0.0;
+        END_IF
+        IF GVL_Agv.cmdAgvLeft THEN
+            agvCmdVy := GVL_Agv.agvJogVel;
+        ELSIF GVL_Agv.cmdAgvRight THEN
+            agvCmdVy := -GVL_Agv.agvJogVel;
+        ELSE
+            agvCmdVy := 0.0;
+        END_IF
+    ELSE    // INIT: 零速
+        agvCmdVx := 0.0;
+        agvCmdVy := 0.0;
+END_CASE
+
+fbAgv(
+    cmdVelX     := agvCmdVx,
+    cmdVelY     := agvCmdVy,
+    cmdClearErr := GVL_Agv.cmdAgvClrErr,
+    wordSwap    := GVL_Agv.agvWordSwap
+);
+GVL_Agv.stAgvVx      := fbAgv.vxAct;
+GVL_Agv.stAgvOdo     := fbAgv.odo;
+GVL_Agv.stAgvBatt    := fbAgv.batt;
+GVL_Agv.stAgvEstop   := fbAgv.estop;
+GVL_Agv.stAgvBlocked := fbAgv.blocked;
+GVL_Agv.stAgvErr     := fbAgv.hasError;
+GVL_Agv.stAgvErrCode := fbAgv.errCode;
+GVL_Agv.stAgvStill   := fbAgv.still;
+
+
+
+// ────────── FK 实时末端位置 (全模式, 每周期) ──────────
+// 轴实际角(deg) - homeOffset = 算法角 → FK → 末端坐标
+GVL_Robot.gCurrentAngles.theta1 := GVL_Robot.stActualA - GVL_Robot.homeOffset_J1;
+GVL_Robot.gCurrentAngles.theta2 := GVL_Robot.stActualB - GVL_Robot.homeOffset_J2;
+GVL_Robot.gCurrentAngles.theta3 := GVL_Robot.stActualC - GVL_Robot.homeOffset_J3;
+GVL_Robot.gFKResult := FC_ForwardKinematics(
+    PARAM  := GVL_Robot.gRobotParams,
+    angles := GVL_Robot.gCurrentAngles);
+GVL_Robot.stEndX   := GVL_Robot.gFKResult.endX;
+GVL_Robot.stEndZ   := GVL_Robot.gFKResult.endZ;
+GVL_Robot.stEndPhi := GVL_Robot.gFKResult.endPhi;
+
+===== FB_AXIS (2 cands) =====
+--- cand 1 decl ---
+PROGRAM FB_AXIS
+// 顶层编排
+//   状态机三态:
+//     INIT   : 上电默认, 等使能+标定+耦合后转 MANUAL
+//     MANUAL : HMI/3D 直接给 JOG/定位命令 (透传 GVL_Robot.cmd* 到 fbAxes)
+//     AUTO   : fbAutoCycle 接管运动命令 (定位脉冲/吸盘/进给/AGV)
+//   一行调用 fbAxes: 不论模式都调, 命令源由 CASE 切换
+
+VAR
+   fbAxes     : FB_AxisGroup;
+//   fbAuto     : FB_AutoCycle;
+ //   fbVision   : FB_VisionComm;     // 视觉交互 (Mech-Mind Modbus TCP)
+    fbInitTrig : R_TRIG;        // INIT→MANUAL 触发条件
+	Axis_C_I: AXIS_REF_SM3;
+    otg        : Struckig.Otg1(cycletime := 0.004);
+    otgOk      : BOOL;
+    ipStartR   : R_TRIG;
+    ipBusy     : BOOL;
+    ipDone     : BOOL;
+    ipErr      : INT;
+    ipCnt      : INT;
+    ipL        : LREAL;
+    ipS        : LREAL;
+    ipT        : LREAL;
+    ipX        : LREAL;
+    ipZ        : LREAL;
+    ipPhi      : LREAL;
+    ipFromX    : LREAL;
+    ipFromZ    : LREAL;
+    ipFromPhi  : LREAL;
+    ipPosA     : LREAL;
+    ipPosB     : LREAL;
+    ipPosC     : LREAL;
+    ipPrevA    : LREAL;
+    ipPrevB    : LREAL;
+    ipPrevC    : LREAL;
+    ipIK       : IKResult;
+    ipDPhi     : LREAL;
+END_VAR
+
+--- cand 1 impl ---
+  // ===== 直线连续插补 (Struckig Otg1 + 时间窗SMC) =====
+ipStartR(CLK := GVL_Robot.ipStartCmd);
+IF ipStartR.Q AND NOT ipBusy THEN
+    ipFromX := GVL_Robot.stEndX;
+    ipFromZ := GVL_Robot.stEndZ;
+    ipFromPhi := GVL_Robot.stEndPhi;
+    ipL := SQRT((GVL_Robot.ipToX - ipFromX) * (GVL_Robot.ipToX - ipFromX)
+              + (GVL_Robot.ipToZ - ipFromZ) * (GVL_Robot.ipToZ - ipFromZ));
+    IF ipL < 0.5 THEN ipL := 0.5; END_IF
+    ipS := 0.0;
+    ipCnt := 0;
+    ipBusy := TRUE;
+    ipDone := FALSE;
+    ipErr := 0;
+    ipPrevA := GVL_Robot.stActualA;
+    ipPrevB := GVL_Robot.stActualB;
+    ipPrevC := GVL_Robot.stActualC;
+    otg.Reset();
+    otg(
+        CycleTime := 0.004,
+        MaxVelocity := GVL_Robot.ipVel,
+        MaxAcceleration := GVL_Robot.ipAcc,
+        MaxJerk := GVL_Robot.ipJerk,
+        CurrentPosition := 0.0,
+        CurrentVelocity := 0.0,
+        CurrentAcceleration := 0.0,
+        TargetPosition := ipL,
+        TargetVelocity := 0.0,
+        TargetAcceleration := 0.0,
+        EnableAutoPropagate := TRUE);
+    ipS := otg.NewPosition;
+END_IF
+
+IF ipBusy THEN
+    otg(
+        CycleTime := 0.004,
+        MaxVelocity := GVL_Robot.ipVel,
+        MaxAcceleration := GVL_Robot.ipAcc,
+        MaxJerk := GVL_Robot.ipJerk,
+        TargetPosition := ipL,
+        EnableAutoPropagate := TRUE);
+    ipS := otg.NewPosition;
+    ipS := otg.NewPosition;
+    ipT := ipS / ipL;
+    IF ipT > 1.0 THEN ipT := 1.0; END_IF
+    IF (ABS(GVL_Robot.ipToX - ipFromX) < 0.5) AND (ABS(GVL_Robot.ipToZ - ipFromZ) < 0.5) THEN
+        // X/Z 不变: 锁定当前末端点, 只转姿态
+        ipX := ipFromX;
+        ipZ := ipFromZ;
+    ELSE
+        ipX := ipFromX + (GVL_Robot.ipToX - ipFromX) * ipT;
+        ipZ := ipFromZ + (GVL_Robot.ipToZ - ipFromZ) * ipT;
+    END_IF
+    ipDPhi := GVL_Robot.ipToPhi - ipFromPhi;
+    IF ipDPhi > 180.0 THEN ipDPhi := ipDPhi - 360.0; END_IF
+    IF ipDPhi < -180.0 THEN ipDPhi := ipDPhi + 360.0; END_IF
+    ipPhi := ipFromPhi + ipDPhi * ipT;
+    ipIK := FC_InverseKinematics(
+        PARAM     := GVL_Robot.gRobotParams,
+        targetX   := ipX,
+        targetZ   := ipZ,
+        targetPhi := ipPhi,
+        xMin := GVL_HMI.hmiprmXmin, xMax := GVL_HMI.hmiprmXmax,
+        zMin := GVL_HMI.hmiprmZmin, zMax := GVL_HMI.hmiprmZmax, elbowUp := (GVL_Robot.ipPoseMode = 1));
+    IF ipIK.valid THEN
+        ipPosA := ipIK.angles.theta1 + GVL_Robot.homeOffset_J1;
+        ipPosB := ipIK.angles.theta2 + GVL_Robot.homeOffset_J2;
+        ipPosC := ipIK.angles.theta3 + GVL_Robot.homeOffset_J3;
+    ELSE
+        ipErr := ipIK.errorCode;
+        ipBusy := FALSE;
+        GVL_Robot.cmdContStep := FALSE;
+    END_IF
+
+    IF ipBusy THEN
+        ipCnt := ipCnt + 1;
+        IF ipCnt >= GVL_Robot.ipWindow THEN
+            ipCnt := 0;
+            GVL_Robot.tgtPosA := ipPosA;
+            GVL_Robot.tgtPosB := ipPosB;
+            GVL_Robot.tgtPosC := ipPosC;
+            IF (ipL - ipS) < 1.0 THEN
+                GVL_Robot.endVelA := 0.0;
+                GVL_Robot.endVelB := 0.0;
+                GVL_Robot.endVelC := 0.0;
+            ELSE
+                GVL_Robot.endVelA := ABS(ipPosA - ipPrevA) / 0.04;
+                GVL_Robot.endVelB := ABS(ipPosB - ipPrevB) / 0.04;
+                GVL_Robot.endVelC := ABS(ipPosC - ipPrevC) / 0.04;
+            END_IF
+            GVL_Robot.cmdContStep := TRUE;
+            ipPrevA := ipPosA;
+            ipPrevB := ipPosB;
+            ipPrevC := ipPosC;
+        ELSE
+            GVL_Robot.cmdContStep := FALSE;
+        END_IF
+        IF ipS >= ipL - 0.01 THEN
+            ipBusy := FALSE;
+            ipDone := TRUE;
+            GVL_Robot.cmdContStep := FALSE;
+        END_IF
+    END_IF
+    GVL_Robot.ipBusy := ipBusy;
+    GVL_Robot.ipDone := ipDone;
+    GVL_Robot.ipErr := ipErr;
+END_IF
+
+fbAxes(
+    axisAL := Axis_A_L,  axisAR := Axis_A_R,
+    axisBL := L7NS_B_L_1,  axisBR := L7NS_B_R_1,
+    axisCL := L7NS_C_L_1,  axisCR := L7NS_C_R_1,
+    enableL      := GVL_Robot.cmdEnableL,
+    enableR      := GVL_Robot.cmdEnableR,
+    moveAbs      := GVL_Robot.cmdMoveAbs,
+    jogFwd       := GVL_Robot.cmdJogFwd,
+    jogRev       := GVL_Robot.cmdJogRev,
+	jogAxisSel   := GVL_Robot.cmdJogAxisSel,
+    setHomeCmd   := GVL_Robot.cmdSetHome,
+    homeAxisSel  :=GVL_Robot.cmdJogAxisSel,// GVL_Robot.cmdHomeAxisSel,
+    stopCmd      := GVL_Robot.cmdStop,
+    resetCmd     := GVL_Robot.cmdReset,
+    coupleCmd    := GVL_Robot.cmdCouple,
+    decoupleCmd  := GVL_Robot.cmdDecouple,
+    feedOn       := GVL_Robot.cmdFeed,
+    feedVelA     := GVL_Robot.feedVelA,
+    feedVelB     := GVL_Robot.feedVelB,
+    feedVelC     := GVL_Robot.feedVelC,
+    feedFwd      := GVL_Robot.feedFwd,
+    posA := GVL_Robot.tgtPosA,
+    posB := GVL_Robot.tgtPosB,
+    posC := GVL_Robot.tgtPosC,
+    moveCont   := GVL_Robot.cmdContStep,
+    endVelA    := GVL_Robot.endVelA,
+    endVelB    := GVL_Robot.endVelB,
+    endVelC    := GVL_Robot.endVelC,
+    adaptEndVel:= GVL_Robot.adaptEndVel,
+	coupleCmdA:= GVL_Robot.cmdCoupleA, 
+	coupleCmdB:= GVL_Robot.cmdCoupleb, 
+	coupleCmdC:= GVL_Robot.cmdCouplec, 
+	decoupleCmdA:=GVL_Robot.cmdDecoupleA , 
+	decoupleCmdB:=GVL_Robot.cmdDecoupleb , 
+	decoupleCmdC:= GVL_Robot.cmdDecouplec, 
+    velocity     := SEL(GVL_Robot.stRetracting, GVL_Robot.prmRetractVel, GVL_Robot.prmVelocity),
+    acceleration := GVL_Robot.prmAccel,
+    deceleration := GVL_Robot.prmDecel,
+    jogSpeed     := GVL_Robot.prmJogSpeed,
+    jogAcc       := GVL_Robot.prmJogAcc,
+    jogDec       := GVL_Robot.prmJogDec,
+    coupleAccel  := GVL_Robot.prmCoupleAccel,
+    coupleDecel  := GVL_Robot.prmCoupleDecel,
+	CoupledA=>GVL_Robot.stCoupledA,
+    CoupledB=>GVL_Robot.stCoupledB,
+    CoupledC=>GVL_Robot.stCoupledC,
+	axisMoving=> GVL_Robot.axisMoving
+);
+
+
+// ────────── 状态回写 ──────────
+GVL_Robot.stEnabledL   := fbAxes.enabledL;
+GVL_Robot.stEnabledR   := fbAxes.enabledR;
+GVL_Robot.stMoving     := fbAxes.moving;
+GVL_Robot.stFeeding    := fbAxes.feeding;
+GVL_Robot.stInPosition := fbAxes.inPosition;
+GVL_Robot.stJogging    := fbAxes.jogging;
+GVL_Robot.stHomed      := fbAxes.homed;
+GVL_Robot.stActualA    := fbAxes.actualPosA;
+GVL_Robot.stActualB    := fbAxes.actualPosB;
+GVL_Robot.stActualC    := fbAxes.actualPosC;
+GVL_Robot.stCoupled    := fbAxes.coupled;
+GVL_Robot.stError      := fbAxes.error;
+GVL_Robot.stErrorAxis  := fbAxes.errorAxis;
+GVL_Robot.axDiag       := fbAxes.diag;    // 轴诊断镜像
+
+===DONE===

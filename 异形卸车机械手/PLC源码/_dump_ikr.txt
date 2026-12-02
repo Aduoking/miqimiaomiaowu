@@ -1,0 +1,21 @@
+cands=1
+--- IKResult ---
+TYPE IKResult :
+STRUCT
+   valid      : BOOL;            // 求解成功标志 ─ TRUE=angles 有效, FALSE=看 errorCode
+    errorCode  : INT;             // 错误码:
+                                  //   0 = IK_OK              求解成功
+                                  //   1 = IK_OUT_OF_REACH    目标超出可达范围(太远或太近)
+                                  //   2 = IK_CALC_FAILED     数值计算失败(浮点异常等)
+    angles     : JointAngles;  // 求解结果 rad ─ 仅当 valid=TRUE 时有效
+                                  //   theta1 大臂角(相对水平基准)
+                                  //   theta2 中臂角(相对 L1 延长线)
+                                  //   theta3 小臂角(相对 L2 延长线)
+    wristR     : LREAL;           // 腕部到肩部直线距离 mm ─ 调试用
+                                  //   值越大越接近 maxReach(伸直极限)
+                                  //   值越小越接近 minReach(折叠极限)
+                                  //   理想工作区:在 [minReach, maxReach] 中间段
+END_STRUCT
+END_TYPE
+
+===DONE===

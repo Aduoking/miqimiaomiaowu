@@ -1,0 +1,93 @@
+FUNCTION_BLOCK FB_ZGuard
+// Z 上下限保护 (深度下限 zMin / 高度上限 zMax)
+//   指令层: 插补 FB 用同样参数检查目标
+//   实际层: 本 FB 每周期用实际末端 Z 检测, 越界 → 低速退回安全区
+//   退回速度: FB_AXIS 依据 GVL_Robot.stRetracting 切换 prmRetractVel (JOG 级)
+VAR_INPUT
+    chkEnable : BOOL;        // 检测使能 (已标定)
+    endX      : LREAL;       // 实际末端 X mm
+    endZ      : LREAL;       // 实际末端 Z mm
+    endPhi    : LREAL;       // 实际末端姿态 deg
+    zMin      : LREAL;       // Z 下限 mm
+    zMax      : LREAL;       // Z 上限 mm
+    zMarg     : LREAL;       // 预警余量 mm
+    inPosition: BOOL;
+    resetCmd  : BOOL;        // 清越界锁存
+    PARAM     : RobotParams;
+END_VAR
+VAR_OUTPUT
+    warn      : BOOL;        // 预警区
+    trip      : BOOL;        // 越界锁存
+    active    : BOOL;        // 正在退回
+    moveAbs   : BOOL;
+    posA      : LREAL;
+    posB      : LREAL;
+    posC      : LREAL;
+    err       : INT;         // 1=安全点 IK 失败
+END_VAR
+VAR
+    state     : INT;
+    ik        : IKResult;
+    safeZ     : LREAL;
+    pulse     : BOOL;
+    resetR    : R_TRIG;
+END_VAR
+
+moveAbs := FALSE;
+err := 0;
+
+IF NOT chkEnable THEN
+    warn := FALSE;
+    trip := FALSE;
+    active := FALSE;
+    state := 0;
+    RETURN;
+END_IF
+
+// 预警带
+warn := (zMax > zMin) AND ((endZ > zMax - zMarg) OR (endZ < zMin + zMarg));
+
+// 越界检测 (实际末端)
+IF (zMax > zMin) AND ((endZ > zMax) OR (endZ < zMin)) THEN
+    trip := TRUE;
+END_IF
+
+resetR(CLK := resetCmd);
+IF resetR.Q AND NOT active THEN
+    trip := FALSE;
+END_IF
+
+CASE state OF
+0:
+    IF trip AND (zMax > zMin + 2.0 * zMarg) THEN
+        safeZ := LIMIT(zMin + zMarg, endZ, zMax - zMarg);
+        IF ABS(safeZ - endZ) < 0.5 THEN
+            trip := FALSE;               // 已在安全区
+        ELSE
+            ik := FC_InverseKinematics(
+                PARAM     := PARAM,
+                targetX   := endX,
+                targetZ   := safeZ,
+                targetPhi := endPhi);
+            IF ik.valid THEN
+                posA := ik.angles.theta1 + GVL_Robot.homeOffset_J1;
+                posB := ik.angles.theta2 + GVL_Robot.homeOffset_J2;
+                posC := ik.angles.theta3 + GVL_Robot.homeOffset_J3;
+                pulse := TRUE;
+                active := TRUE;
+                state := 1;
+            ELSE
+                err := 1;                // 安全点不可达, 保持锁存
+            END_IF
+        END_IF
+    END_IF
+1:
+    active := TRUE;
+    IF pulse THEN
+        moveAbs := TRUE;
+        pulse := FALSE;
+    ELSIF inPosition THEN
+        active := FALSE;
+        state := 0;
+    END_IF
+END_CASE

@@ -1,0 +1,29 @@
+{
+  "name": "three-arm-desktop",
+  "version": "1.0.0",
+  "description": "三臂机械手卸车系统 - 3D运动学仿真与控制",
+  "author": "Three-Arm Robot Team",
+  "main": "out/electron/main.js",
+  "scripts": {
+    "build": "tsc && vite build && cp -r assets out/",
+    "dev": "npm run build && node launcher.js",
+    "electron": "node launcher.js",
+    "watch": "tsc -w",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.21",
+    "vitest": "^2.0.0"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  }
+}

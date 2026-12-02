@@ -1,0 +1,56 @@
+REPL GVL_Robot
+REPL FB_AxisControl
+REPL FB_AxisGroup
+REPL FB_AXIS
+------ 开始构建应用程序 Device.Application -------
+代码典型化...
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+属性reflect是未知的并且将会被编译器忽略.
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+从 'LREAL' 到 'REAL'的隐含转换：可能丢失信息
+完整编译 -- 0 错误, 46 警告
+-------- compile_errors=0 / total=49 --------
+SAVE OK
+===DONE===
